@@ -84,7 +84,7 @@ untouched. `data/global_module_compartments/manifest.json` was refreshed with
 
 ## Deck
 
-`article-level/KRL-clock-connectome-A4-20261122-2_fig2-S1-both-side-symmetry.pptx`
+`archive/2026-12-04_fig2-S1-both-side-before-S8/KRL-clock-connectome-A4-20261122-2_fig2-S1-both-side-symmetry.pptx`
 (sha256 `ca3a25f4…`, 6,150,081 bytes) holds **two pages**, Figure 2 (page 4)
 and Figure S1 (page 12), copied out of `KRL-clock-connectome-A4-20261122-2.pptx`
 (sha256 `5cb20155…`, unchanged). Ten symmetry panels were refitted in place as
@@ -150,7 +150,7 @@ variant, not a superseded one, and stays in place.
 - `data/global_module_compartments/tables/25_…csv`, `26_…csv`
 - five SVG/PNG pairs under `data/global_module_compartments/figures/`
 - `data/global_module_compartments/README.md`, `manifest.json`
-- `article-level/KRL-clock-connectome-A4-20261122-2_fig2-S1-both-side-symmetry.pptx`
+- `archive/2026-12-04_fig2-S1-both-side-before-S8/KRL-clock-connectome-A4-20261122-2_fig2-S1-both-side-symmetry.pptx`
 
 # Figure S8 A, A′ — intra-clock symmetry on the same both-side pool
 
@@ -204,7 +204,7 @@ is untouched.
 
 ## Deck
 
-`article-level/KRL-clock-connectome-A4-20261122-2_fig2-S1-S8-both-side-symmetry.pptx`
+`article-level/archived/KRL-clock-connectome-A4-20261122-2_fig2-S1-S8-both-side-symmetry.pptx`
 (sha256 `bfd16517…`, 6,382,766 bytes) holds **three pages** — Figure 2
 (page 4), Figure S1 (page 12) and Figure S8 (page 19) — copied out of
 `KRL-clock-connectome-A4-20261122-2.pptx` (sha256 `5cb20155…`, unchanged).
