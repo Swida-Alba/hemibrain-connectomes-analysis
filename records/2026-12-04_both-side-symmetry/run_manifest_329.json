@@ -1,0 +1,46 @@
+{
+  "generated_at": "2026-12-04T21:08:30",
+  "script": "analysis/329_intra_clock_both_side_symmetry.py",
+  "definition": "the four endpoint classes are separate edges in the pool and class membership is read at the floor, as `296` does for the presynaptic side; score = 2 * (pairs with L-L & R-R + pairs with L-R & R-L) / class edges; type pairs with no side-known endpoint pair leave the denominator",
+  "gates": {
+    "rows": 453,
+    "ref_rows": 453,
+    "n_type_edges_equal": true,
+    "class_sum": true,
+    "symmetric_formula": true,
+    "symmetric_le_pool": true,
+    "type_edge_partition": true,
+    "score_in_0_1": true,
+    "undefined_scores": 0
+  },
+  "figure": {
+    "svg": "/Users/apple/Documents/GitHub/DROCAT-Drosophila-connectome-analysis-toolkit/clock-production/data/global_module_compartments/figures/fig1_intra_clock_enriched_both_sides.svg",
+    "same_panels": [
+      "panel_1",
+      "panel_2",
+      "panel_4",
+      "panel_5"
+    ],
+    "diff_panels": [
+      "panel_3",
+      "panel_6"
+    ]
+  },
+  "outputs": [
+    {
+      "file": "/Users/apple/Documents/GitHub/DROCAT-Drosophila-connectome-analysis-toolkit/clock-production/data/global_module_compartments/tables/27_intra_clock_both_side_symmetry.csv",
+      "sha256": "fe060a3581f7bb3befd8c3a9865776f77c95ee3f7e1f5ac2b9143554db1d682e",
+      "bytes": 30492
+    },
+    {
+      "file": "/Users/apple/Documents/GitHub/DROCAT-Drosophila-connectome-analysis-toolkit/clock-production/data/global_module_compartments/figures/fig1_intra_clock_enriched_both_sides.svg",
+      "sha256": "8276436507a4ca452e177b72435ea1b255a04d9d865b1b3bd947b21869d0b5a0",
+      "bytes": 341649
+    },
+    {
+      "file": "/Users/apple/Documents/GitHub/DROCAT-Drosophila-connectome-analysis-toolkit/clock-production/data/global_module_compartments/figures/fig1_intra_clock_enriched_both_sides.png",
+      "sha256": "765c9a583190fc72c2a4a5dd49df84e4ff2a7bd5fb7df4b5ff74ebdb87e142f8",
+      "bytes": 363654
+    }
+  ]
+}
