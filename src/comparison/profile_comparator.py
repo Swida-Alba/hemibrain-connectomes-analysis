@@ -49,6 +49,7 @@ except ImportError:
             "male-cns": "MCNS", "male_cns": "MCNS", "hemibrain": "HEMI",
             "optic-lobe": "OL", "optic_lobe": "OL", "manc": "MANC",
             "banc": "BANC", "fib19": "FIB", "mushroombody": "MB",
+            "fanc": "FANC",
             "flywire_fafb": "FAFB", "fafb": "FAFB", "flywire_banc": "BANC",
         }
 
@@ -96,12 +97,14 @@ try:
     from ..flywire_ids import (
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
     )
 except ImportError:
     from flywire_ids import (
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
     )
 
@@ -2861,13 +2864,15 @@ class HomologFinder:
             if not dataset: return None
             if dataset in self.clients: return self.clients[dataset]
             
-            # FAFB and standalone BANC live in local release stores, not on
-            # the NeuPrint server.  Skip client creation instead of
-            # surfacing a misleading "dataset does not exist on the neuprint
-            # server" warning.
+            # Local releases (FAFB, BANC, FANC) live in local release
+            # stores, not on the NeuPrint server.  Skip client creation
+            # instead of surfacing a misleading "dataset does not exist on
+            # the neuprint server" warning.
             if is_local_connectome_dataset(dataset):
                 if self.verbose:
-                    source = "BANC public release" if is_banc_dataset(dataset) else "FAFB local release"
+                    source = ("BANC public release" if is_banc_dataset(dataset)
+                              else "FANC public release" if is_fanc_dataset(dataset)
+                              else "FAFB local release")
                     print(
                         f"[HomologFinder] {dataset} uses the {source}; "
                         "no NeuPrint client needed"
@@ -4040,14 +4045,17 @@ class HomologFinder:
         try:
             from ..coana import FindNeuronConnection
             
-            # Determine the exact dataset source: BANC is its own standalone
-            # source ('banc'), FAFB is 'flywire' for compatibility, everything else
-            # is NeuPrint (§I of the integration plan — BANC must never
-            # present itself as a NeuPrint client).
+            # Determine the exact dataset source: BANC and FANC are their own
+            # standalone sources ('banc' / 'fanc'), FAFB is 'flywire' for
+            # compatibility, everything else is NeuPrint (§I of the
+            # integration plan — a bucket release must never present itself
+            # as a NeuPrint client).
             is_fafb = is_fafb_dataset(dataset)
             is_banc = is_banc_dataset(dataset)
             if is_banc:
                 client_type = 'banc'
+            elif is_fanc_dataset(dataset):
+                client_type = 'fanc'
             elif is_fafb:
                 client_type = 'flywire'
             else:
@@ -9241,7 +9249,12 @@ class HomologFinder:
             project_root = str(Path(__file__).resolve().parents[2])
 
             fetched = []
-            if is_banc_dataset(source_dataset):
+            if is_fanc_dataset(source_dataset):
+                # The public FANC bucket publishes neuron meshes, not SWC
+                # skeletons: there is nothing to overlay yet.  Never let the
+                # request fall through to the NeuPrint fetch below.
+                fetched = []
+            elif is_banc_dataset(source_dataset):
                 # BANC ships no CAVE/NeuPrint skeleton product: resolve
                 # through the shared batch fetch, whose BANC branch uses
                 # the official public-bucket SWCs (fetch_banc_swc).

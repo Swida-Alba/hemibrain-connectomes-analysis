@@ -53,6 +53,10 @@ SEED_DATASETS = (
     "male-cns:v1.0",
     "flywire_FAFB_v783",
     "banc_v888",
+    # FANC ships a seed too: its neuron table is small (22,007 rows) and the
+    # index lets a fresh clone search FANC neurons before the ~1.1 GB
+    # download, so type-level queries can be planned offline.
+    "fanc_v1816",
 )
 
 MANIFEST_FILENAME = "manifest.json"

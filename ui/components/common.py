@@ -13,7 +13,7 @@ import shutil
 import time
 
 from nicegui import ui
-from typing import Any, Dict, List, Optional, Callable, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Callable, Tuple
 from pathlib import Path
 import inspect
 import json
@@ -22,12 +22,13 @@ import subprocess
 import weakref
 
 from src.utils.dataset_release_registry import get_release_recommendation
-from src.flywire_ids import is_banc_dataset, is_fafb_dataset
+from src.flywire_ids import is_banc_dataset, is_fafb_dataset, is_fanc_dataset
 from ..dataset_service import (
     CAP_MISSING,
     CAP_ON_DEMAND,
     CAP_PARTIAL,
     CAP_READY,
+    CAP_UNAVAILABLE,
     SERVER_AVAILABLE,
     SERVER_HIDDEN,
     SERVER_NO_TOKEN,
@@ -455,6 +456,7 @@ def refresh_dataset_selector_statuses(service=None) -> int:
                 set(service.NEUPRINT_CANDIDATES)
                 | set(service.FLYWIRE_DATASETS)
                 | set(service.BANC_DATASETS)
+                | set(getattr(service, "FANC_DATASETS", ()))
             )
             previous = selector.options if isinstance(selector.options, dict) else {}
             labels = {
@@ -492,7 +494,9 @@ def _invalidate_dataset_label_cache() -> None:
 
 def _dataset_label_parts(ds: str, service) -> List[str]:
     """Build the option label parts with source + local status tags."""
-    if is_banc_dataset(ds):
+    if is_fanc_dataset(ds):
+        src_tag = "[FANC]"
+    elif is_banc_dataset(ds):
         src_tag = "[BANC]"
     elif is_fafb_dataset(ds):
         src_tag = "[FAFB]"
@@ -550,23 +554,38 @@ def _refresh_local_dataset_flags(results, service) -> bool:
     return changed
 
 
+FANC_MORPHOLOGY_DISABLED_REASON = (
+    "Unavailable: the public FANC release publishes neuron meshes, not SWC "
+    "skeletons (connectivity, pathfinding, and type mapping remain available)."
+)
+
+
 def _resolve_default_dataset(
     options: List[str],
     datasets: Optional[List[str]],
     disable_banc: bool = False,
+    disable_fanc: bool = False,
 ) -> Optional[str]:
     """Pick the initial single-dataset selection.
 
     The saved user default applies only to selectors using the standard
     dataset list (``datasets is None``); custom option lists such as
-    "(all)" helpers keep their first entry.  A disabled BANC default is
+    "(all)" helpers keep their first entry.  A disabled BANC/FANC default is
     skipped so the selector never starts on an unselectable option.
     """
+    def _is_disabled(name: object) -> bool:
+        low = str(name).strip().lower()
+        return (disable_banc and "banc" in low) or (
+            disable_fanc and "fanc" in low
+        )
+
     if datasets is None and options:
         preferred = get_user_default("default_dataset")
-        if preferred in options:
-            if not (disable_banc and "banc" in str(preferred).strip().lower()):
-                return preferred
+        if preferred in options and not _is_disabled(preferred):
+            return preferred
+    for candidate in options:
+        if not _is_disabled(candidate):
+            return candidate
     return options[0] if options else None
 
 
@@ -671,29 +690,84 @@ def _attach_release_recommendation_notice(selector, options, multiple=False):
     return notice
 
 
+def _apply_dataset_disable_props(
+    sel,
+    options: List[str],
+    *,
+    disable_banc: bool = False,
+    disable_fanc: bool = False,
+    disable_fanc_reason: str = FANC_MORPHOLOGY_DISABLED_REASON,
+) -> Dict[str, str]:
+    """Apply Quasar ``:option-disable`` and Python-side markers for disabled
+    dataset families. Returns a map of ``{dataset: reason}`` for tooltips.
+
+    Every option row carries an integer ``value`` (NiceGUI's index mapping of
+    the ``{dataset: label}`` options), so the client predicate has to test the
+    row's ``label``.  The earlier ``option.value || option.label`` form
+    compared a number such as ``"17"`` for every row but index 0 and never
+    matched, which silently left both BANC and FANC selectable (caught in the
+    browser on 2026-12-08).  The grouped rows additionally carry ``disable``
+    themselves (``_grouped_option_rows``), so the state does not depend on
+    the predicate alone.
+    """
+    tokens: List[str] = []
+    if disable_banc:
+        tokens.append("banc")
+    if disable_fanc:
+        tokens.append("fanc")
+    if not tokens:
+        return {}
+
+    disabled_labels: List[str] = []
+    disabled_reasons: Dict[str, str] = {}
+    for dataset_name in options:
+        ds_text = str(dataset_name)
+        low = ds_text.strip().lower()
+        if disable_banc and "banc" in low:
+            disabled_labels.append(ds_text)
+        elif disable_fanc and "fanc" in low:
+            disabled_labels.append(ds_text)
+            disabled_reasons[ds_text] = disable_fanc_reason
+
+    if disabled_labels:
+        clauses = " || ".join(
+            f"String(option.label || option.value).toLowerCase().includes('{tok}')"
+            for tok in tokens
+        )
+        sel.props(f':option-disable="option => {clauses}"')
+    # Keep small Python-side markers for tests and server-side callers; they
+    # do not replace the backend guard.
+    sel._drocat_disabled_datasets = disabled_labels
+    if disabled_reasons:
+        sel._drocat_disabled_reasons = disabled_reasons
+    return disabled_reasons
+
+
 def dataset_selector(
     label: str = "Dataset",
     default: Optional[str] = None,
     datasets: Optional[List[str]] = None,
     on_change: Optional[Callable] = None,
-    hint: str = "NeuPrint: fetched from server with token. FAFB: uses converted local files and optional CAVE access. BANC: uses its public release bucket; no CAVE token is needed.",
+    hint: str = "NeuPrint: fetched from server with token. FAFB: uses converted local files and optional CAVE access. BANC / FANC: use their public release buckets; no CAVE token is needed.",
     allow_custom: bool = False,
     show_local_status: bool = True,
     disable_banc: bool = False,
+    disable_fanc: bool = False,
     show_release_notice: bool = True,
     group_recommended: bool = False,
 ) -> ui.select:
     """Create a dataset dropdown selector with local status labels.
 
-    ``disable_banc`` keeps BANC visible for discoverability but marks every
-    BANC option as disabled in the Quasar popup.  The backend still validates
-    the dataset because a value can be supplied programmatically or by a
+    ``disable_banc`` / ``disable_fanc`` keep those releases visible for
+    discoverability but mark them as disabled in the Quasar popup (with an
+    explicit reason tooltip for FANC).  The backend still validates the
+    dataset because a value can be supplied programmatically or by a
     previously saved UI state.
 
     ``group_recommended`` pins the recommended datasets to a "Recommended"
     section at the top of the dropdown, followed by an "Available" section
-    grouped by source (NeuPrint, FAFB, BANC) and sorted by name within each
-    source (the recommended ones repeat in place).  The default flat list
+    grouped by source (NeuPrint, FAFB, BANC, FANC) and sorted by name within
+    each source (the recommended ones repeat in place).  The default flat list
     keeps callers that build their own option lists unchanged.
     """
     from ..dataset_service import get_dataset_service
@@ -712,38 +786,29 @@ def dataset_selector(
         sel_options = options
 
     default_val = default if default is not None else _resolve_default_dataset(
-        options, datasets, disable_banc
+        options, datasets, disable_banc, disable_fanc
     )
+    effective_hint = hint
+    if disable_fanc and FANC_MORPHOLOGY_DISABLED_REASON not in effective_hint:
+        prefix = f"{effective_hint}\n\n" if effective_hint else ""
+        effective_hint = f"{prefix}FANC disabled — {FANC_MORPHOLOGY_DISABLED_REASON}"
     sel = ui.select(
         options=sel_options,
         value=default_val,
         label=label,
-    ).props("outlined").classes("w-full drocat-select").tooltip(hint)
+    ).props("outlined").classes("w-full drocat-select").tooltip(effective_hint)
+    disabled_reasons = _apply_dataset_disable_props(
+        sel,
+        options,
+        disable_banc=disable_banc,
+        disable_fanc=disable_fanc,
+    )
     if group_recommended:
-        _attach_grouped_dataset_options(sel)
+        _attach_grouped_dataset_options(sel, disabled_reasons=disabled_reasons)
     if show_local_status:
         _register_dataset_selector(sel, options, service)
     if show_release_notice:
         _attach_release_recommendation_notice(sel, options, multiple=False)
-    if disable_banc:
-        # NiceGUI converts its Python option mapping to QSelect options with
-        # ``label`` and an internal index.  Use the rendered label as the
-        # stable predicate so the BANC rows are disabled whether local-status
-        # suffixes are shown or not.  Quasar renders disabled options grey and
-        # prevents selecting them from the popup.
-        disabled_labels = [
-            str(dataset_name)
-            for dataset_name in options
-            if "banc" in str(dataset_name).strip().lower()
-        ]
-        if disabled_labels:
-            sel.props(
-                ":option-disable=\"option => "
-                "String(option.value || option.label).toLowerCase().includes('banc')\""
-            )
-        # Keep a small Python-side marker for tests and server-side callers;
-        # it does not replace the backend guard.
-        sel._drocat_disabled_datasets = disabled_labels
     if allow_custom:
         sel.props('use-input new-value-mode="add-unique"')
     if on_change:
@@ -753,8 +818,8 @@ def dataset_selector(
 
 # Datasets pinned to the "Recommended" section at the top of the grouped
 # dataset dropdowns.  Everything else is listed under "Available", grouped
-# by source (NeuPrint, FAFB, BANC) and sorted by name within each source,
-# with the recommended ones repeated in place.
+# by source (NeuPrint, FAFB, BANC, FANC) and sorted by name within each
+# source, with the recommended ones repeated in place.
 RECOMMENDED_MULTI_DATASETS = (
     "male-cns:v1.0",
     "flywire_FAFB_v783",
@@ -763,7 +828,9 @@ RECOMMENDED_MULTI_DATASETS = (
 
 
 def _dataset_source_rank(ds: str) -> int:
-    """Source bucket for the Available section: NeuPrint, then FAFB, then BANC."""
+    """Source bucket for the Available section: NeuPrint, FAFB, BANC, FANC."""
+    if is_fanc_dataset(ds):
+        return 3
     if is_banc_dataset(ds):
         return 2
     if is_fafb_dataset(ds):
@@ -775,8 +842,8 @@ def _grouped_multi_dataset_order(options: List[str]) -> List[str]:
     """Canonical display order for the grouped multi dataset selector.
 
     The recommended datasets keep their fixed order (only those actually
-    present); the rest follow grouped by source (NeuPrint, FAFB, BANC) and
-    sorted by name within each source.  Reordering the option list itself
+    present); the rest follow grouped by source (NeuPrint, FAFB, BANC, FANC)
+    and sorted by name within each source.  Reordering the option list itself
     keeps NiceGUI's index-based value mapping and the live status refresh in
     the same order the dropdown displays.
     """
@@ -794,28 +861,41 @@ _GROUPED_OPTION_SLOT = """
         <q-item-label overline>{{ props.opt.group }}</q-item-label>
     </q-item-section>
 </q-item>
-<q-item clickable v-ripple v-bind="props.itemProps">
+<q-item clickable v-ripple v-bind="props.itemProps" :title="props.opt.disable_reason || null">
     <q-item-section>
         <q-item-label>{{ props.opt.label }}</q-item-label>
+        <q-item-label v-if="props.opt.disable_reason" caption>{{ props.opt.disable_reason }}</q-item-label>
     </q-item-section>
+    <q-tooltip v-if="props.opt.disable_reason">{{ props.opt.disable_reason }}</q-tooltip>
 </q-item>
 """
 
 
-def _grouped_option_rows(values: List[str], labels: List[str]) -> List[dict]:
+def _grouped_option_rows(
+    values: List[str],
+    labels: List[str],
+    disabled_reasons: Optional[Dict[str, str]] = None,
+    disabled_datasets: Optional[Iterable[str]] = None,
+) -> List[dict]:
     """Build the grouped client-side option rows for the grouped selector.
 
     ``values`` holds the dataset ids in display order (recommended first),
     ``labels`` the matching display labels.  Rows list the Recommended
     section first, then the Available section with every dataset grouped by
-    source (NeuPrint, FAFB, BANC) and sorted by name within each source —
+    source (NeuPrint, FAFB, BANC, FANC) and sorted by name within each source —
     the recommended ones repeat there.  Every row's ``value`` is the
     canonical option index: Quasar compares options against the selected
     model via the extracted ``value`` field, so a repeated row highlights
     and toggles the exact same selection as its Recommended copy.
+
+    Datasets in ``disabled_datasets`` get Quasar's native ``disable`` flag on
+    every copy of their row, so they stay visible with their reason but
+    cannot be picked in either section.
     """
     canonical_index = {ds: index for index, ds in enumerate(values)}
     available_order = sorted(values, key=lambda ds: (_dataset_source_rank(ds), ds))
+    reasons = disabled_reasons or {}
+    disabled = {str(ds) for ds in (disabled_datasets or ())}
     rows: List[dict] = []
     for section, order in (
         ("Recommended", [ds for ds in RECOMMENDED_MULTI_DATASETS if ds in canonical_index]),
@@ -823,16 +903,25 @@ def _grouped_option_rows(values: List[str], labels: List[str]) -> List[dict]:
     ):
         for position, ds in enumerate(order):
             index = canonical_index[ds]
-            rows.append({
+            row = {
                 "value": index,
                 "label": labels[index],
                 "group": section,
                 "first_of_group": position == 0,
-            })
+            }
+            if ds in reasons:
+                row["disable_reason"] = reasons[ds]
+            if ds in disabled:
+                row["disable"] = True
+            rows.append(row)
     return rows
 
 
-def _attach_grouped_dataset_options(select) -> None:
+def _attach_grouped_dataset_options(
+    select,
+    disabled_reasons: Optional[Dict[str, str]] = None,
+    disabled_datasets: Optional[Iterable[str]] = None,
+) -> None:
     """Render a multi dataset dropdown as Recommended + Available sections.
 
     NiceGUI rebuilds ``_props['options']`` (one ``{value: index, label}`` row
@@ -843,12 +932,21 @@ def _attach_grouped_dataset_options(select) -> None:
     them and they cannot be selected.
     """
     original_update = select.update
+    reasons = dict(disabled_reasons or {})
+    disabled = (
+        tuple(disabled_datasets)
+        if disabled_datasets is not None
+        else tuple(getattr(select, "_drocat_disabled_datasets", ()) or ())
+    )
 
     def update_with_groups() -> None:
         original_update()
         with select._props.suspend_updates():
             select._props["options"] = _grouped_option_rows(
-                list(select._values), list(select._labels)
+                list(select._values),
+                list(select._labels),
+                disabled_reasons=reasons,
+                disabled_datasets=disabled,
             )
 
     select.update = update_with_groups
@@ -864,20 +962,23 @@ def dataset_multi_selector(
         "Select one or more datasets. One dataset with multiple thresholds is "
         "also supported; "
         "multiple datasets enable cross-dataset comparison. Shows [NP]=NeuPrint, "
-        "[FAFB]=FAFB local release, [BANC]=public BANC bucket, ✓ local / ☁ server status."
+        "[FAFB]=FAFB local release, [BANC]=public BANC bucket, "
+        "[FANC]=public FANC bucket, ✓ local / ☁ server status."
     ),
     show_local_status: bool = True,
     show_release_notice: bool = True,
     group_recommended: bool = False,
+    disable_fanc: bool = False,
 ) -> ui.select:
     """Create a multi-select dataset dropdown with local status labels.
 
     ``group_recommended`` pins the recommended datasets to a "Recommended"
     section at the top of the dropdown, followed by an "Available" section
-    grouped by source (NeuPrint, FAFB, BANC) and sorted by name within each
-    source (the recommended ones repeat in place, and either copy selects
-    the same dataset).  The default flat list keeps the other callers
-    unchanged.
+    grouped by source (NeuPrint, FAFB, BANC, FANC) and sorted by name within
+    each source (the recommended ones repeat in place, and either copy selects
+    the same dataset).  ``disable_fanc`` disables FANC options with an
+    explicit reason tooltip (used only by morphology workflows where FANC has
+    no SWC skeletons).
     """
     from ..dataset_service import get_dataset_service
 
@@ -899,12 +1000,21 @@ def dataset_multi_selector(
     if default is not None:
         default_val = default
     else:
+        selectable = (
+            [ds for ds in options if not is_fanc_dataset(ds)]
+            if disable_fanc
+            else options
+        )
         preferred = get_user_default("default_dataset")
         default_val = (
             [preferred]
-            if datasets is None and preferred in options
-            else (options[:2] if len(options) >= 2 else options)
+            if datasets is None and preferred in selectable
+            else (selectable[:2] if len(selectable) >= 2 else selectable)
         )
+    effective_hint = hint
+    if disable_fanc and FANC_MORPHOLOGY_DISABLED_REASON not in effective_hint:
+        prefix = f"{effective_hint}\n\n" if effective_hint else ""
+        effective_hint = f"{prefix}FANC disabled — {FANC_MORPHOLOGY_DISABLED_REASON}"
     sel = ui.select(
         options=sel_options,
         value=default_val,
@@ -912,10 +1022,15 @@ def dataset_multi_selector(
         multiple=True,
     ).props("outlined").classes("w-full drocat-select").props(
         "use-chips use-input"
-    ).tooltip(hint)
+    ).tooltip(effective_hint)
     _clear_native_select_editor_after_selection(sel)
+    disabled_reasons = _apply_dataset_disable_props(
+        sel,
+        options,
+        disable_fanc=disable_fanc,
+    )
     if group_recommended:
-        _attach_grouped_dataset_options(sel)
+        _attach_grouped_dataset_options(sel, disabled_reasons=disabled_reasons)
     if show_local_status:
         _register_dataset_selector(sel, options, service)
     if show_release_notice:
@@ -3520,7 +3635,7 @@ def dataset_status_card() -> ui.card:
                     "Refresh", icon="refresh", color="primary"
                 ).props("flat dense").tooltip(
                     "Check local converted tables and server availability.\n"
-                    "NeuPrint server status requires a valid token; FAFB and BANC use local release files."
+                    "NeuPrint server status requires a valid token; FAFB, BANC, and FANC use local release files."
                 )
 
         ui.separator()
@@ -3547,7 +3662,7 @@ def dataset_status_card() -> ui.card:
                 if not results:
                     ui.label(
                         "No datasets found. NeuPrint status needs a token; "
-                        "FAFB/BANC status needs the converted local tables."
+                        "FAFB/BANC/FANC status needs the converted local tables."
                     ).classes("text-caption drocat-warn")
                     return
 
@@ -3582,14 +3697,17 @@ def dataset_status_card() -> ui.card:
                     CAP_ON_DEMAND: ("on-demand", "orange"),
                     CAP_PARTIAL: ("partial", "orange"),
                     CAP_MISSING: ("missing", "grey"),
+                    CAP_UNAVAILABLE: ("unavailable", "grey"),
                 }
 
                 for name, info in results.items():
-                    # Trust the resolved source field.  BANC is a standalone
-                    # public release; it must never be rendered as FlyWire.
+                    # Trust the resolved source field.  BANC and FANC are
+                    # standalone public releases; never render them as FlyWire.
                     family = getattr(info, "family", "") or str(
                         getattr(info, "source", "") or "").lower()
-                    if family == "banc":
+                    if family == "fanc":
+                        src_badge_text, src_badge_color = "FANC", "teal"
+                    elif family == "banc":
                         src_badge_text, src_badge_color = "BANC", "orange"
                     elif family == "fafb":
                         src_badge_text, src_badge_color = "FAFB", "purple"
@@ -3612,8 +3730,12 @@ def dataset_status_card() -> ui.card:
                              "Connection tables (local) or server-streamed")
                         viz_state = info.visualization_state
                         viz_src = getattr(info, "visualization_source", None)
-                        chip("viz", viz_state, CAP_TEXT,
-                             f"Skeletons/meshes (source: {viz_src or 'n/a'})")
+                        viz_tooltip = (
+                            f"Neuron visualization unavailable: {viz_src}"
+                            if viz_state == CAP_UNAVAILABLE and viz_src
+                            else f"Skeletons/meshes (source: {viz_src or 'n/a'})"
+                        )
+                        chip("viz", viz_state, CAP_TEXT, viz_tooltip)
                         count_badge(info, icon_color)
 
         # The composed read is network-free: it returns persisted server

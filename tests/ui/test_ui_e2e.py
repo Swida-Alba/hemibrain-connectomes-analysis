@@ -27,10 +27,20 @@ class TestConfig:
         assert config is not None
 
     def test_config_datasets(self):
-        from ui.config import DATASETS, NEUPRINT_DATASETS, FLYWIRE_DATASETS
+        from ui.config import (
+            BANC_DATASETS,
+            DATASETS,
+            FANC_DATASETS,
+            FLYWIRE_DATASETS,
+            NEUPRINT_DATASETS,
+        )
         assert len(DATASETS) >= 5
         assert "male-cns:v0.9" in NEUPRINT_DATASETS
         assert "flywire_FAFB_v783" in FLYWIRE_DATASETS
+        assert "banc_v888" in BANC_DATASETS
+        assert "fanc_v1816" in FANC_DATASETS
+        assert "fanc_v1816" in DATASETS
+        assert "fanc_v1816" not in NEUPRINT_DATASETS
 
     def test_config_defaults(self):
         from ui.config import DEFAULTS

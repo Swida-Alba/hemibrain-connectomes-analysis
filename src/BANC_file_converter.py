@@ -503,7 +503,9 @@ def build_connection_cache_from_tables(dataset_dir, cache_dir=None):
         table_ids = pd.read_parquet(neuron_pq, columns=["bodyId"])
         table_ids["bodyId"] = table_ids["bodyId"].astype(str)
 
-    print(f"  ⏳ Rebuilding the BANC connection cache from "
+    # This builder serves every standalone public-bucket release (BANC, FANC),
+    # so the message names the release rather than BANC.
+    print(f"  ⏳ Rebuilding the {dataset_name} connection cache from "
           f"{os.path.basename(merged)}...")
     frame = (
         pl.scan_parquet(merged)

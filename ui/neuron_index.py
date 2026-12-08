@@ -3802,7 +3802,7 @@ def _metadata_coverage_index(
         "hemibrainType", "mancType",
         "fafb_cell_type", "fafb_alignment_cell_type",
         "malecns_cell_type", "manc_cell_type",
-        "hemibrain_cell_type",
+        "hemibrain_cell_type", "fanc_cell_type",
     }
     wanted = [
         column for column in coverage_columns
@@ -4077,7 +4077,7 @@ def _load_coverage_index(dataset: str) -> Optional["CachedNeuronIndex"]:
         # BANC's curated label bridges + the alignment fallback lane.
         "fafb_cell_type", "fafb_alignment_cell_type",
         "malecns_cell_type", "manc_cell_type",
-        "hemibrain_cell_type",
+        "hemibrain_cell_type", "fanc_cell_type",
     }
     try:
         schema = pl.read_parquet_schema(path)

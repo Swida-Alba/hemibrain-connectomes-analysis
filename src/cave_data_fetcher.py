@@ -60,14 +60,24 @@ try:
     from .flywire_ids import (
         body_id_to_api_int,
         is_banc_dataset,
+        is_fanc_dataset,
         normalize_flywire_id_columns,
     )
 except ImportError:
     from flywire_ids import (
         body_id_to_api_int,
         is_banc_dataset,
+        is_fanc_dataset,
         normalize_flywire_id_columns,
     )
+
+
+def _is_public_bucket_dataset(dataset: str) -> bool:
+    return is_banc_dataset(dataset) or is_fanc_dataset(dataset)
+
+
+def _bucket_label(dataset: str) -> str:
+    return "BANC" if is_banc_dataset(dataset) else "FANC"
 
 try:
     from .flywire_mesh_cache import (
@@ -155,9 +165,10 @@ class CAVEDataFetcher:
         if self.project_root is None:
             self.project_root = str(Path(__file__).parent.parent)
         
-        # BANC never participates in this CAVE adapter. Do not even inspect
-        # token files for it; the public BANC release has no CAVE token path.
-        if is_banc_dataset(self.dataset):
+        # BANC and FANC never participate in this CAVE adapter. Do not even
+        # inspect token files for them; neither public release has a CAVE
+        # token path.
+        if _is_public_bucket_dataset(self.dataset):
             self.cave_token = None
         elif self.cave_token is None:
             self.cave_token = self._load_token('CAVE_TOKEN')
@@ -216,6 +227,11 @@ class CAVEDataFetcher:
         # version number that happens to match the historical FAFB v783.
         if 'BANC' in self.dataset.upper():
             return self.BANC_PUBLIC_CONFIG
+        if is_fanc_dataset(self.dataset):
+            raise RuntimeError(
+                f"FANC dataset '{self.dataset}' does not use CAVEDataFetcher; "
+                "use fanc_public_data and the local FANC tables instead."
+            )
         if 'FAFB' in self.dataset.upper() or 'v783' in self.dataset:
             return self.FLYWIRE_FAFB_CONFIG
         else:
@@ -284,10 +300,12 @@ class CAVEDataFetcher:
     @property
     def cave_client(self):
         """Lazy-load CAVE client."""
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
+            module = "banc_public_data" if label == "BANC" else "fanc_public_data"
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' does not use a CAVE client; "
-                "use banc_public_data and the local BANC tables instead."
+                f"{label} dataset '{self.dataset}' does not use a CAVE client; "
+                f"use {module} and the local {label} tables instead."
             )
         if self._cave_client is None:
             try:
@@ -426,9 +444,10 @@ class CAVEDataFetcher:
         navis.MeshNeuron or None
             The mesh neuron, or None if fetch failed
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' is SWC-first and does not use "
+                f"{label} dataset '{self.dataset}' does not use "
                 "CAVE/CloudVolume mesh fetching."
             )
         body_id = body_id_to_api_int(body_id)
@@ -490,9 +509,10 @@ class CAVEDataFetcher:
         caching is enabled.  This is used for ZIP meshes with extrusion
         artifacts so a stale prepared cache entry cannot silently win.
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' uses public SWCs, not the "
+                f"{label} dataset '{self.dataset}' does not use the "
                 "FAFB prepared-mesh/CAVE path."
             )
         api_body_id = body_id_to_api_int(body_id)
@@ -572,9 +592,10 @@ class CAVEDataFetcher:
         true.  With ``use_cache=False``, both reads and writes remain
         disabled regardless of ``force_refresh``.
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' uses public SWCs, not FAFB "
+                f"{label} dataset '{self.dataset}' does not use FAFB "
                 "prepared-mesh fetching."
             )
         from tqdm import tqdm
@@ -643,9 +664,10 @@ class CAVEDataFetcher:
         navis.TreeNeuron or None
             The skeleton, or None if fetch failed
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' uses public SWCs, not CAVE "
+                f"{label} dataset '{self.dataset}' does not use CAVE "
                 "mesh skeletonization."
             )
         body_id = body_id_to_api_int(body_id)
@@ -884,9 +906,10 @@ class CAVEDataFetcher:
         navis.NeuronList
             List of skeletons (may be fewer than requested if some fail)
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' uses public SWCs, not CAVE "
+                f"{label} dataset '{self.dataset}' does not use CAVE "
                 "skeleton fetching."
             )
         from tqdm import tqdm
@@ -927,9 +950,10 @@ class CAVEDataFetcher:
             Synapse data with columns: pre_pt_root_id, post_pt_root_id, 
             pre_pt_position, post_pt_position, etc.
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' has no CAVE synapse path; "
+                f"{label} dataset '{self.dataset}' has no CAVE synapse path; "
                 "use its public-release tables."
             )
         body_id = body_id_to_api_int(body_id)
@@ -1009,9 +1033,10 @@ class CAVEDataFetcher:
         pd.DataFrame or None
             Connections with columns: pre_pt_root_id, post_pt_root_id, weight
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' has no CAVE connection path; "
+                f"{label} dataset '{self.dataset}' has no CAVE connection path; "
                 "use its locally prepared public-release tables."
             )
         body_ids = [body_id_to_api_int(bid) for bid in body_ids]
@@ -1109,9 +1134,10 @@ class CAVEDataFetcher:
         are queried in sequence.  This avoids the invalid ``pt_root_id``
         filter that the annotation table itself does not accept.
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' has no CAVE annotation path; "
+                f"{label} dataset '{self.dataset}' has no CAVE annotation path; "
                 "use its locally prepared public-release tables."
             )
         body_ids = [body_id_to_api_int(bid) for bid in body_ids]
@@ -1210,9 +1236,10 @@ class CAVEDataFetcher:
         each requested type as a regex in that table and return a normalized
         ``bodyId/type/instance/post`` frame for DROCAT.
         """
-        if is_banc_dataset(self.dataset):
+        if _is_public_bucket_dataset(self.dataset):
+            label = _bucket_label(self.dataset)
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' has no CAVE type path; use its "
+                f"{label} dataset '{self.dataset}' has no CAVE type path; use its "
                 "locally prepared public-release tables."
             )
         if not types:
@@ -1442,7 +1469,7 @@ def load_repaired_skeletons(dataset, body_ids, project_root=None, log=None):
     recorded repair whose cache entry has vanished) are simply absent, so
     callers route them through the normal load + repair stages.
     """
-    if is_banc_dataset(dataset):
+    if _is_public_bucket_dataset(dataset):
         return {}
     from fafb_utils import (
         EXTRUSION_REPAIR_API_REPAIRED,

@@ -33,20 +33,20 @@ Enable <b>Clear a saved value when its field is blank</b> only when you intentio
   
 ## Dataset availability
 
-Local dataset folders are shown as soon as the page opens. Click <b>Refresh</b> to re-check converted tables and query server metadata. Each dataset row shows its source badge (NeuPrint / FAFB / BANC), a neuron-count figure, and two status chip groups:
+Local dataset folders are shown as soon as the page opens. Click <b>Refresh</b> to re-check converted tables and query server metadata. Each dataset row shows its source badge (NeuPrint / FAFB / BANC / FANC), a neuron-count figure, and two status chip groups:
 
   
 
 <table>
   <tr><th>Chip group</th><th>States</th><th>Meaning</th></tr>
   <tr><td>server</td><td>available / no token / timeout / unreachable / hidden / unknown</td><td>Result of the online metadata probe (token, reachability, or intentionally hidden from the selector)</td></tr>
-  <tr><td>metadata · connectivity · viz</td><td>ready / on-demand / partial / missing</td><td>Local data readiness per layer: prepared tables, the connection cache, and visualization assets</td></tr>
+  <tr><td>metadata · connectivity · viz</td><td>ready / on-demand / partial / missing / unavailable</td><td>Local data readiness per layer: prepared tables, the connection cache, and visualization assets (<code>unavailable</code> when a release ships no SWC skeletons, as with FANC)</td></tr>
 </table>
 
   
 ## Dataset and connection cache
 
-In <b>Dataset Cache</b>, choose a dataset and set the batch size and parallel worker count. <b>Pull Dataset Metadata</b> downloads/verifies only the neuron table, ROI table, and the materialized neuron index (<code>datasets/&lt;dataset&gt;/</code> + <code>neuron\_indexes/&lt;dataset&gt;/neuron\_index.parquet</code>); no connections are fetched, and already-present files are never re-downloaded. <b>Pull Complete Connections</b> fetches the full resumable connection cache (<code>cache/&lt;dataset&gt;/connections.parquet</code>), skipping neurons that are already cached (rows or verified zero-outdegree). <b>Download All Skeletons</b> sits below the dataset pull controls, right above its own progress bar, together with the <b>Cache Simplification</b> selector that chooses the percent of skeleton nodes removed when writing those cache files (0 = raw by default — the cache stores raw skeletons and simplification is applied at visualization time; higher values store pre-simplified trees), and a <b>Skeleton Batch Size</b> input (64 default). Progress is reported per completed skeleton, so the batch size does not affect progress granularity; larger batches only reduce the repeated per-batch metadata queries. The <b>Parallel workers</b> field above sets how many skeleton fetches run concurrently - raising it is the main speed lever (up to what the server tolerates). A running pull (dataset or skeletons) can be stopped with its <b>Cancel</b> button. FAFB is the one dataset <b>Download All Skeletons</b> cannot fetch: FAFB skeletons require the manual Codex download described in the preparation section below (BANC skeletons come from its public release bucket). The connection pull uses the batched builder and shared <code>cache/&lt;dataset&gt;/connections.parquet</code> cache, so it can resume an interrupted pull. Enable <b>Force rebuild</b> only when the existing connection cache needs to be replaced.
+In <b>Dataset Cache</b>, choose a dataset and set the batch size and parallel worker count. <b>Pull Dataset Metadata</b> downloads/verifies only the neuron table, ROI table, and the materialized neuron index (<code>datasets/&lt;dataset&gt;/</code> + <code>neuron\_indexes/&lt;dataset&gt;/neuron\_index.parquet</code>); no connections are fetched, and already-present files are never re-downloaded. <b>Pull Complete Connections</b> fetches the full resumable connection cache (<code>cache/&lt;dataset&gt;/connections.parquet</code>), skipping neurons that are already cached (rows or verified zero-outdegree). <b>Download All Skeletons</b> sits below the dataset pull controls, right above its own progress bar, together with the <b>Cache Simplification</b> selector that chooses the percent of skeleton nodes removed when writing those cache files (0 = raw by default — the cache stores raw skeletons and simplification is applied at visualization time; higher values store pre-simplified trees), and a <b>Skeleton Batch Size</b> input (64 default). Progress is reported per completed skeleton, so the batch size does not affect progress granularity; larger batches only reduce the repeated per-batch metadata queries. The <b>Parallel workers</b> field above sets how many skeleton fetches run concurrently - raising it is the main speed lever (up to what the server tolerates). A running pull (dataset or skeletons) can be stopped with its <b>Cancel</b> button. FAFB and FANC are the two datasets <b>Download All Skeletons</b> cannot fetch: FAFB skeletons require the manual Codex download described in the preparation section below, and FANC does not publish SWC skeletons yet (BANC skeletons come from its public release bucket). The connection pull uses the batched builder and shared <code>cache/&lt;dataset&gt;/connections.parquet</code> cache, so it can resume an interrupted pull. Enable <b>Force rebuild</b> only when the existing connection cache needs to be replaced.
 
   
 ## Storage
@@ -57,7 +57,7 @@ The <b>Storage</b> card (below <b>Dataset Cache</b>) inspects and reclaims disk 
 
 Every row shows a hover tooltip with the full path (cache rows list the exact files that a clear would remove), and the <b>folder\_open</b> button at the end of each row opens that folder in the system file manager.
 
-<b>Caches</b> lists one row per cache class and dataset with its size, last-used time, and rebuild cost. Deleting the NB match cache goes through the finder's own clearer; the incoming-connections row removes the parquet <em>and</em> its completion-state file together (the state file can never be deleted alone, and is never left behind). Protected data — availability snapshots, the coverage snapshot, per-dataset <code>available\_rois.json</code>, and <code>cache/user\_mappings/</code> (your LabelMapper presets) — is never offered. BANC and FAFB connection caches rebuild offline from the local tables; NeuPrint ones refetch from the server. A clear takes full effect after an app restart (in-process caches may still serve cleared data until then). When <b>Cache Only (Offline)</b> is enabled and the selection contains connection data, a warning is shown — the clear still runs.
+<b>Caches</b> lists one row per cache class and dataset with its size, last-used time, and rebuild cost. Deleting the NB match cache goes through the finder's own clearer; the incoming-connections row removes the parquet <em>and</em> its completion-state file together (the state file can never be deleted alone, and is never left behind). Protected data — availability snapshots, the coverage snapshot, per-dataset <code>available\_rois.json</code>, and <code>cache/user\_mappings/</code> (your LabelMapper presets) — is never offered. BANC, FAFB, and FANC connection caches rebuild offline from the local tables; NeuPrint ones refetch from the server. A clear takes full effect after an app restart (in-process caches may still serve cleared data until then). When <b>Cache Only (Offline)</b> is enabled and the selection contains connection data, a warning is shown — the clear still runs.
 
 <b>Exported data</b> lists timestamped run folders under the default output directory (plus any folder typed into the extra-scan field). Registered NeuronBridge tools show a source-data vs deliverables split: <b>Prune Source Data</b> runs the Compact prune regardless of the runs' original output mode (deliverables stay, each folder's <code>cleanup\_audit.json</code> records the removals). <b>Delete Folder</b> removes whole run folders after a checkbox double-confirm. Folders belonging to an active run are locked. Removals of cache files and deleted folders are appended to <code>cache/storage\_audit.json</code>.
 
@@ -127,10 +127,10 @@ The <b>Custom Type Mappings</b> card holds the same group editor the tool tabs m
   <b>Use the converter's directory contract exactly</b>
   NeuPrint tables are fetched automatically. FAFB is prepared from raw
   Codex downloads placed in <code>datasets/&lt;dataset&gt;/downloads/</code>;
-  BANC metadata and connections are prepared from its public release
-  products. Do not rename raw files or place them directly in the dataset
-  root. The UI reports <b>✓ local</b> only after both the generated neuron
-  table and merged connection table exist.
+  BANC and FANC metadata and connections are prepared from their public
+  release buckets. Do not rename raw files or place them directly in the
+  dataset root. The UI reports <b>✓ local</b> only after both the generated
+  neuron table and merged connection table exist.
 </div>
 
   
@@ -183,6 +183,17 @@ For v888, run the converter with the selected dataset name:
 <pre><code>python -c "import sys; sys.path.insert(0, 'src'); from BANC_file_converter import ensure_banc_data; d='banc_v888'; ensure_banc_data(d, 'datasets/' + d)"</code></pre>
 
 Verify that the selected root contains both <code>&lt;dataset&gt;\_allneurons\_neuron\_df.parquet</code> and <code>&lt;dataset&gt;\_merged\_connections.parquet</code>, then click <b>Refresh</b>. BANC skeletons are fetched on demand from the public release bucket and cached as raw <code>.swc.zst</code>; no CAVE token is involved. Use the converted local files for pathfinding, networks, and tabular analysis.
+
+  
+### FANC v1816
+
+DROCAT prepares <code>fanc\_v1816</code> metadata, per-neuropil ROI tables, and unthresholded connections automatically from the <a href="https://storage.googleapis.com/lee-lab_female-adult-nerve-cord/CAVE/v1816/" target="_blank">public FANC release bucket</a> (CC-BY 4.0); no login or token is needed. Use the <b>FANC Dataset Downloads</b> card on the Settings tab, or run:
+
+  
+
+<pre><code>python src/FANC_file_converter.py</code></pre>
+
+Verify that <code>datasets/fanc\_v1816/</code> contains <code>fanc\_v1816\_allneurons\_neuron\_df.parquet</code>, <code>fanc\_v1816\_allneurons\_roi\_count\_df.parquet</code>, and <code>fanc\_v1816\_merged\_connections.parquet</code>, then click <b>Refresh</b>. FANC v1816 is a community draft reconstruction (8,340 of 22,007 neurons proofread) and currently supports connectivity, pathfinding, ROI filtering, and cross-dataset type mapping; 3D skeleton visualization and morphology similarity are unavailable until SWC skeletons are added.
 
   
 

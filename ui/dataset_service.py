@@ -27,6 +27,7 @@ try:
         dataset_folder,
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
     )
 except ImportError:  # src not on sys.path; keep the UI importable standalone
@@ -39,17 +40,21 @@ except ImportError:  # src not on sys.path; keep the UI importable standalone
     def is_banc_dataset(dataset):
         return "banc" in str(dataset or "").strip().lower()
 
+    def is_fanc_dataset(dataset):
+        return "fanc" in str(dataset or "").strip().lower()
+
     def is_fafb_dataset(dataset):
         # Mirror src.flywire_ids.is_fafb_dataset: the ``fafb`` token or the
         # bare ``flywire``/``fafb`` aliases, never a generic ``flywire_*``
-        # prefix and never BANC.
+        # prefix and never BANC or FANC.
         normalized = canonical_dataset_name(dataset).strip().lower()
-        if is_banc_dataset(normalized):
+        if is_banc_dataset(normalized) or is_fanc_dataset(normalized):
             return False
         return normalized in {"flywire", "fafb"} or "fafb" in normalized
 
     def is_local_connectome_dataset(dataset):
-        return is_fafb_dataset(dataset) or is_banc_dataset(dataset)
+        return (is_fafb_dataset(dataset) or is_banc_dataset(dataset)
+                or is_fanc_dataset(dataset))
 
 
 # ---------------------------------------------------------------------------
@@ -72,9 +77,10 @@ CAP_READY = "ready"               # artifact present locally
 CAP_ON_DEMAND = "on_demand"       # fetchable from server/bucket/CAVE
 CAP_PARTIAL = "partial"           # some artifacts present
 CAP_MISSING = "missing"           # nothing available
+CAP_UNAVAILABLE = "unavailable"   # not published by the release (e.g. FANC SWCs)
 
 ACCESS_STREAMING = "streaming"            # NeuPrint: query on demand
-ACCESS_DOWNLOAD_REQUIRED = "download_required"  # BANC (never streamable)
+ACCESS_DOWNLOAD_REQUIRED = "download_required"  # FAFB / BANC / FANC (never streamable)
 
 # ---------------------------------------------------------------------------
 # Data-table filename markers (disk-derived)
@@ -121,7 +127,7 @@ class DatasetInfo:
     - ``access_mode``: ``streaming`` / ``download_required``.
     """
     name: str
-    source: str  # 'neuprint', 'flywire' (FAFB), or 'banc' (standalone BANC)
+    source: str  # 'neuprint', 'flywire' (FAFB), 'banc' (standalone BANC), or 'fanc' (standalone FANC)
     available: bool = False
     neuron_count: int = 0
     typed_count: int = 0
@@ -131,14 +137,14 @@ class DatasetInfo:
     metadata: Dict = field(default_factory=dict)
     error: Optional[str] = None
     # Dimensioned status (derived unless noted).
-    family: str = ""                 # 'neuprint' | 'fafb' | 'banc'
+    family: str = ""                 # 'neuprint' | 'fafb' | 'banc' | 'fanc'
     access_mode: str = ""
     server_state: str = SERVER_UNKNOWN  # persisted
     server_checked_at: Optional[str] = None  # persisted
     metadata_state: str = CAP_MISSING
     connectivity_state: str = CAP_MISSING
     visualization_state: str = CAP_MISSING
-    visualization_source: Optional[str] = None  # 'local' | 'cave' | 'bucket' | 'server'
+    visualization_source: Optional[str] = None  # 'local' | 'cave' | 'bucket' | 'server' | reason when unavailable
 
 
 # Dataset name normalization: folder name <-> dataset name
@@ -215,6 +221,13 @@ class DatasetService:
         "banc_v626",
     ]
 
+    # FANC release datasets (female adult ventral nerve cord). Fetched from
+    # the public FANC bucket (CAVE snapshot v1816); they do not use
+    # FlyWire/Codex or a CAVE token.
+    FANC_DATASETS = [
+        "fanc_v1816",
+    ]
+
     # Codex display info (fetched from codex.flywire.ai rendered page).
     # BANC counts are the prepared-table row counts from the 2026-09-04
     # public-bucket snapshot: v888 as served (188,508) and v626 after the
@@ -224,6 +237,7 @@ class DatasetService:
         "flywire_FAFB_v783": {"display": "FAFB v783 (CB)", "desc": "Female Adult Fly Brain", "neurons": 139255},
         "banc_v888": {"display": "BANC v888 (CNS)", "desc": "Brain and Nerve Cord — public BANC release", "neurons": 188508},
         "banc_v626": {"display": "BANC v626 (CNS)", "desc": "Brain and Nerve Cord — public BANC release (older)", "neurons": 185165},
+        "fanc_v1816": {"display": "FANC v1816 (VNC)", "desc": "Female Adult Nerve Cord — public FANC release (community draft)", "neurons": 22007},
     }
 
     NEUPRINT_SERVER = "https://neuprint.janelia.org"
@@ -250,6 +264,7 @@ class DatasetService:
         self._server_rows: Dict[str, dict] = {}
         self._server_rows_mtime: Optional[float] = None
         self._banc_bucket_probe_cache: Optional[dict] = None
+        self._fanc_bucket_probe_cache: Optional[dict] = None
 
     @property
     def availability_cache_path(self) -> Path:
@@ -380,6 +395,8 @@ class DatasetService:
         for name in self.FLYWIRE_DATASETS:
             _add(name)
         for name in self.BANC_DATASETS:
+            _add(name)
+        for name in self.FANC_DATASETS:
             _add(name)
         for info in self.get_local_datasets():
             _add(info.name)
@@ -576,13 +593,15 @@ class DatasetService:
 
     def get_all_datasets(self) -> List[str]:
         """
-        Get list of all available datasets (NeuPrint + FAFB + BANC).
+        Get list of all available datasets (NeuPrint + FAFB + BANC + FANC).
         If we have fetched from the server, includes ALL server datasets
         (including older versions like hemibrain:v1.1, fib19:v1.0, etc.).
         """
         if self._available_neuprint is not None:
-            return self._available_neuprint + self.FLYWIRE_DATASETS + self.BANC_DATASETS
-        return self.NEUPRINT_CANDIDATES + self.FLYWIRE_DATASETS + self.BANC_DATASETS
+            return (self._available_neuprint + self.FLYWIRE_DATASETS
+                    + self.BANC_DATASETS + self.FANC_DATASETS)
+        return (self.NEUPRINT_CANDIDATES + self.FLYWIRE_DATASETS
+                + self.BANC_DATASETS + self.FANC_DATASETS)
 
     def get_neuprint_datasets(self) -> List[str]:
         """Get list of available NeuPrint datasets."""
@@ -597,6 +616,10 @@ class DatasetService:
     def get_banc_datasets(self) -> List[str]:
         """Get the standalone BANC public-release datasets."""
         return self.BANC_DATASETS.copy()
+
+    def get_fanc_datasets(self) -> List[str]:
+        """Get the standalone FANC public-release datasets."""
+        return self.FANC_DATASETS.copy()
 
     def check_dataset_availability(self, dataset: str) -> DatasetInfo:
         """Compose one dataset's status: persisted server state + live disk.
@@ -644,6 +667,53 @@ class DatasetService:
         self._banc_bucket_probe_cache = dict(result)
         return result
 
+    def _probe_fanc_bucket(self) -> dict:
+        """HEAD one small public FANC release object. Cached per session."""
+        if self._fanc_bucket_probe_cache is not None:
+            return dict(self._fanc_bucket_probe_cache)
+        state = SERVER_UNREACHABLE
+        try:
+            try:
+                import fanc_public_data
+                base = getattr(
+                    fanc_public_data,
+                    "BUCKET_HTTP_BASE",
+                    "https://storage.googleapis.com/lee-lab_female-adult-nerve-cord",
+                )
+                release = getattr(fanc_public_data, "CAVE_RELEASE", "v1816")
+                products = getattr(fanc_public_data, "PRODUCTS", None)
+                if isinstance(products, dict) and products.get("proofread_second"):
+                    rel_path = products["proofread_second"]
+                else:
+                    rel_path = f"CAVE/{release}/proofread_second_pass.parquet"
+                remote_size_fn = getattr(fanc_public_data, "_remote_size", None)
+            except ImportError:
+                base = "https://storage.googleapis.com/lee-lab_female-adult-nerve-cord"
+                rel_path = "CAVE/v1816/proofread_second_pass.parquet"
+                remote_size_fn = None
+            url = f"{base.rstrip('/')}/{rel_path.lstrip('/')}"
+            if remote_size_fn is None:
+                import banc_public_data
+                remote_size_fn = banc_public_data._remote_size
+            size = remote_size_fn(url)
+            state = SERVER_AVAILABLE if size else SERVER_UNREACHABLE
+        except Exception as exc:
+            # Mirror _probe_banc_bucket / _fetch_neuprint_counts: classify
+            # TimeoutError alike regardless of the exception's exact class name.
+            name = type(exc).__name__.lower()
+            if "timeout" in name or "timeout" in str(exc).lower() \
+                    or "timed out" in str(exc).lower():
+                state = SERVER_TIMEOUT
+            else:
+                state = SERVER_UNREACHABLE
+        result = {
+            "state": state,
+            "checked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "metadata": {},
+        }
+        self._fanc_bucket_probe_cache = dict(result)
+        return result
+
     def _probe_server(self, dataset: str) -> dict:
         """Probe the *server* dimension for one dataset (network).
 
@@ -654,6 +724,8 @@ class DatasetService:
         family = self.family_of(dataset)
         if family == "banc":
             return self._probe_banc_bucket()
+        if family == "fanc":
+            return self._probe_fanc_bucket()
         if family == "fafb":
             # FAFB has no connectivity server; CAVE is only a visualization
             # fallback, so its "server" state tracks whether a CAVE token
@@ -883,7 +955,9 @@ class DatasetService:
 
     @staticmethod
     def family_of(dataset: str) -> str:
-        """Return the dataset family: 'neuprint' | 'fafb' | 'banc'."""
+        """Return the dataset family: 'neuprint' | 'fafb' | 'banc' | 'fanc'."""
+        if is_fanc_dataset(dataset):
+            return "fanc"
         if is_banc_dataset(dataset):
             return "banc"
         if is_fafb_dataset(dataset):
@@ -894,7 +968,7 @@ class DatasetService:
     def source_of(dataset: str) -> str:
         """Return the ``DatasetInfo.source`` value for *dataset*.
 
-        Keeps the established vocabulary ('neuprint' | 'flywire' | 'banc')
+        Keeps the established vocabulary ('neuprint' | 'flywire' | 'banc' | 'fanc')
         for compatibility; ``family`` carries the precise 'fafb' spelling.
         """
         family = DatasetService.family_of(dataset)
@@ -902,7 +976,7 @@ class DatasetService:
 
     @staticmethod
     def access_mode_of(dataset: str) -> str:
-        """NeuPrint streams on demand; standalone BANC is never streamable."""
+        """NeuPrint streams on demand; local releases (FAFB/BANC/FANC) never stream."""
         return ACCESS_STREAMING if DatasetService.family_of(dataset) == "neuprint" \
             else ACCESS_DOWNLOAD_REQUIRED
 
@@ -953,15 +1027,15 @@ class DatasetService:
             if any(parts):
                 return CAP_PARTIAL
             return CAP_MISSING
-        # FAFB/BANC: the converter's ``*_allneurons_neuron_df`` output (the
-        # strict spelling ``_check_local_prepared`` requires) is the metadata.
+        # FAFB/BANC/FANC: the converter's ``*_allneurons_neuron_df`` output
+        # (the strict spelling ``_check_local_prepared`` requires) is the metadata.
         return CAP_READY if self._allneurons_table_present(dataset) else CAP_MISSING
 
     def probe_connectivity(self, dataset: str) -> str:
-        """Connectivity readiness.  FAFB/BANC are local-only (CAVE is too
+        """Connectivity readiness.  FAFB/BANC/FANC are local-only (CAVE is too
         slow for production); NeuPrint streams when no cache exists."""
         family = self.family_of(dataset)
-        if family in ("fafb", "banc"):
+        if family in ("fafb", "banc", "fanc"):
             return CAP_READY if self._merged_connections_present(dataset) else CAP_MISSING
         cache_conn = self._cache_dir / dataset_to_folder(dataset) / "connections.parquet"
         if cache_conn.exists():
@@ -972,9 +1046,15 @@ class DatasetService:
         """Return (state, source) for skeleton/mesh availability.
 
         BANC fetches on demand from the public bucket; FAFB uses the local
-        healed bundle or the slow CAVE fallback; NeuPrint streams.
+        healed bundle or the slow CAVE fallback; FANC has no SWC skeletons
+        in the public release (meshes only); NeuPrint streams.
         """
         family = self.family_of(dataset)
+        if family == "fanc":
+            return (
+                CAP_UNAVAILABLE,
+                "no SWC skeletons in public release (meshes only)",
+            )
         if family == "banc":
             skel_dir = (self._cache_dir / dataset_to_folder(dataset)
                         / "skeletons" / "raw_skeletons")
@@ -1019,19 +1099,22 @@ class DatasetService:
             # with no local table).
             info.neuron_count = int(info.metadata.get("neuron_count") or 0)
             info.typed_count = int(info.metadata.get("typed_count") or 0)
-        if info.neuron_count == 0 and info.family in ("fafb", "banc"):
+        if info.neuron_count == 0 and info.family in ("fafb", "banc", "fanc"):
             codex = self.CODEX_DATASETS.get(dataset) or {}
             if codex.get("neurons"):
                 info.neuron_count = int(codex["neurons"])
 
-        if info.family in ("fafb", "banc"):
+        if info.family in ("fafb", "banc", "fanc"):
             # A download-required release is analyzable only once BOTH its
             # neuron table and its connection table exist; server
             # reachability alone is not enough, and neither is one table on
             # its own.  ``local_prepared`` encodes that conjunction.
             info.available = info.local_prepared
             if not info.available:
-                source_name = "BANC" if info.family == "banc" else "FAFB"
+                source_name = {
+                    "banc": "BANC",
+                    "fanc": "FANC",
+                }.get(info.family, "FAFB")
                 info.error = info.error or (
                     f"Local {source_name} neuron and connection tables are not "
                     "both prepared."
@@ -1238,14 +1321,15 @@ class DatasetService:
             self._cache.clear()
 
         if full_refresh:
-            # Fetch release names from Codex (FAFB and BANC remain separate).
+            # Fetch release names from Codex (FAFB, BANC, and FANC remain separate).
             self.fetch_codex_datasets()
             # Fetch NeuPrint datasets from server
             neuprint_available = self.fetch_neuprint_datasets()
             datasets = (neuprint_available + self.FLYWIRE_DATASETS
-                        + self.BANC_DATASETS)
+                        + self.BANC_DATASETS + self.FANC_DATASETS)
 
         self._banc_bucket_probe_cache = None  # re-probe once per refresh
+        self._fanc_bucket_probe_cache = None  # re-probe once per refresh
         self._load_persisted_availability()
         server_rows: Dict[str, dict] = (
             {} if full_refresh else dict(self._server_rows))

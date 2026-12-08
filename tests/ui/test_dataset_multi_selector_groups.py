@@ -162,8 +162,9 @@ def test_full_dataset_list_groups_recommended_first(monkeypatch, tmp_path):
 
     ids = list(selector.options)
     assert ids[:3] == ["male-cns:v1.0", "flywire_FAFB_v783", "banc_v888"]
-    # Available-tail canonical order: NeuPrint sorted, then FAFB, then BANC
-    # (the recommended FAFB/BANC entries live only in the first three slots).
+    # Available-tail canonical order: NeuPrint sorted, then FAFB, then BANC,
+    # then FANC (the recommended FAFB/BANC entries live only in the first
+    # three slots).
     assert ids[3:] == [
         "fib19:v1.0",
         "hemibrain:v1.1",
@@ -176,6 +177,7 @@ def test_full_dataset_list_groups_recommended_first(monkeypatch, tmp_path):
         "optic-lobe:v1.0.1",
         "optic-lobe:v1.1",
         "banc_v626",
+        "fanc_v1816",
     ]
     assert set(ids) == set(service.get_all_datasets())
 

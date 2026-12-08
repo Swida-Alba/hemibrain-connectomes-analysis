@@ -34,7 +34,10 @@ from src.flywire_ids import is_fafb_dataset
 ROI_MODE_PRIMARY = "primary"
 ROI_MODE_ALL = "all available"
 
-_HEMISPHERE_SUFFIX = re.compile(r"\((?:L|R)\)$")
+# Side suffix of a lateral ROI, in both spellings DROCAT meets: the neuPrint
+# style ``AL(L)`` / ``AL(R)`` and the underscore style of the Lee-lab public
+# releases (``IntTct_L`` / ``IntTct_R``).
+_HEMISPHERE_SUFFIX = re.compile(r"(?:\((?:L|R)\)|_(?:L|R))$")
 
 #: Tracked ROI snapshot shipped with the UI, resolved relative to this module
 #: so it works from any working directory (and from a fresh clone).

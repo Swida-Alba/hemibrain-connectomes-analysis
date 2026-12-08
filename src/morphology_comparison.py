@@ -105,10 +105,13 @@ except ImportError:  # pragma: no cover - direct src/ execution
             return None
 
 try:
-    from flywire_ids import is_banc_dataset, is_fafb_dataset
+    from flywire_ids import (
+        is_banc_dataset, is_fafb_dataset, is_fanc_dataset,
+        is_local_connectome_dataset)
 except ImportError:  # pragma: no cover - direct src/ execution
     from flywire_ids import (  # type: ignore
-        is_banc_dataset, is_fafb_dataset)
+        is_banc_dataset, is_fafb_dataset, is_fanc_dataset,
+        is_local_connectome_dataset)
 
 try:
     from utils.naming_utils import (
@@ -303,6 +306,9 @@ class MorphologyProfileComparer:
         # analogue of the connectivity comparison's one-folder metric set.
         self.methods = (["vector_v2", "nblast"] if self.method == "both"
                         else [self.method])
+        if is_fanc_dataset(self.dataset):
+            from utils.flywire_readiness import require_flywire_skeleton_access
+            require_flywire_skeleton_access(self.dataset)
         if is_banc_dataset(self.dataset):
             # User 2026-09-29: BANC comparison runs, with the caveat
             # disclosed — never gated. Scores come from the public L2/full
@@ -1479,7 +1485,7 @@ class MorphologyProfileComparer:
         """
         if self.fetch_online:
             return members, []
-        if is_fafb_dataset(self.dataset) or is_banc_dataset(self.dataset):
+        if is_local_connectome_dataset(self.dataset):
             return members, []
         try:
             from morphology import find_similar_raw_cache
@@ -1585,8 +1591,7 @@ class MorphologyProfileComparer:
         pipeline = str(
             settings.get("neuprint_skeleton_pipeline", "fine") or "fine"
         ).strip().lower()
-        local_release = is_fafb_dataset(self.dataset) or is_banc_dataset(
-            self.dataset)
+        local_release = is_local_connectome_dataset(self.dataset)
         saveas = _dataset_folder(self.dataset)
         before = {p.name for p in output_path.iterdir() if p.is_dir()}
         viz_kwargs: Dict[str, object] = {

@@ -14,6 +14,7 @@ from ..codex_pull import codex_puller, human_bytes
 from ..config import (
     CACHE_SIMPLIFICATION_OPTIONS,
     BANC_DATASETS,
+    FANC_DATASETS,
     NEUPRINT_DATASETS,
     DEFAULT_OUTPUT_DIR,
     APP_DOCS_BRANCH,
@@ -559,6 +560,179 @@ def create_settings_tab():
             banc_cancel_btn.on_click(banc_puller.cancel)
             ui.timer(0.5, refresh_banc_pull_state)
 
+        # FANC dataset downloads (public bucket, no token)
+        from ..fanc_pull import (
+            FANC_NECESSARY_BYTES,
+            LEVEL_NECESSARY as FANC_LEVEL_NECESSARY,
+            LEVEL_ORDER as FANC_LEVEL_ORDER,
+            fanc_level_status,
+            fanc_puller,
+            fanc_stall_note,
+        )
+        with ui.card().classes("w-full drocat-card"):
+            section_header("FANC Dataset Downloads (public bucket)", "cloud_download")
+
+            with ui.row().classes("items-center gap-2").style("flex-wrap: wrap"):
+                fanc_select = ui.select(
+                    options=FANC_DATASETS, value=FANC_DATASETS[0], label="Dataset"
+                ).props("outlined").classes("drocat-select").style("min-width: 200px").tooltip(
+                    "FANC release version (CAVE snapshot v1816; public bucket, no token).")
+
+            ui.checkbox(
+                "1 · Necessary data — always included (metadata + per-neuropil "
+                "connections + caches; ~197 MB from the bucket, ~1 GB total on "
+                "disk after conversion; no token)",
+                value=True,
+            ).props("disable").tooltip(
+                "Downloads the seven FANC CAVE v1816 parquet products from the "
+                "public bucket, converts the neuron, ROI and merged-connection "
+                "tables, and builds the connection cache + per-neuropil "
+                "sidecar. They also prepare automatically the first time FANC "
+                "is used in a tool.")
+
+            ui.label(
+                "ℹ️ Neuron skeletons and 3D neuron rendering are not available "
+                "for FANC yet: the public release publishes neuron meshes, not "
+                "SWC skeletons (Morphology Find Similar / Comparison are "
+                "disabled). Connectivity, pathfinding, cross-dataset "
+                "comparison, and type mapping are fully available. Community "
+                "draft: 8,340 of 22,007 neurons proofread."
+            ).classes("text-caption drocat-muted")
+
+            fanc_status_labels = {
+                level: ui.label("").classes("text-caption drocat-muted")
+                for level in FANC_LEVEL_ORDER
+            }
+
+            def _refresh_fanc_file_status():
+                status = fanc_level_status(
+                    str(fanc_select.value), project_root=PROJECT_ROOT)
+                for level in FANC_LEVEL_ORDER:
+                    fanc_status_labels[level].text = status[level]["detail"]
+
+            _refresh_fanc_file_status()
+            fanc_select.on_value_change(lambda _e: _refresh_fanc_file_status())
+
+            with ui.row().classes("items-center gap-2 flex-wrap"):
+                fanc_download_btn = ui.button(
+                    "Download Selected", icon="cloud_download",
+                    color="primary").tooltip(
+                    "Downloads the FANC public-bucket release products, "
+                    "converts tables, and builds local connection caches "
+                    "(no token required).")
+                fanc_cancel_btn = ui.button(
+                    "Cancel", icon="stop", color="negative").props("outline")
+                fanc_cancel_btn.set_enabled(False)
+
+            fanc_progress = ui.linear_progress(
+                value=0, show_value=False, size="20px"
+            ).props("instant-feedback").classes("w-full")
+            with fanc_progress:
+                fanc_progress_label = ui.label("0%").classes(
+                    "absolute-center text-white"
+                ).style("font-size: 0.875rem")
+            fanc_status_label = ui.label("Idle").classes(
+                "text-caption drocat-muted")
+            fanc_result_label = ui.label("").classes("text-caption")
+            fanc_done_synced = {"value": False}
+
+            def _fanc_free_space_anchor() -> Path:
+                anchor = PROJECT_ROOT / "datasets"
+                while not anchor.exists() and anchor.parent != anchor:
+                    anchor = anchor.parent
+                return anchor
+
+            def _start_fanc_pull():
+                if fanc_puller.running:
+                    ui.notify("A FANC download is already running",
+                              type="warning")
+                    return
+                levels = [FANC_LEVEL_NECESSARY]
+                free = shutil.disk_usage(_fanc_free_space_anchor()).free
+                if FANC_NECESSARY_BYTES > free:
+                    ui.notify(
+                        "Not enough disk space for FANC tables and caches "
+                        f"(~1.1 GB needed; {human_bytes(free)} free)",
+                        type="negative")
+                    return
+                try:
+                    started = fanc_puller.start(
+                        str(fanc_select.value), levels,
+                        project_root=PROJECT_ROOT)
+                except ValueError as exc:
+                    ui.notify(str(exc), type="warning")
+                    return
+                if started:
+                    fanc_result_label.text = ""
+                    fanc_progress.set_value(0)
+                    fanc_progress_label.text = "0%"
+                    fanc_done_synced["value"] = False
+                else:
+                    ui.notify("A FANC download is already running",
+                              type="warning")
+
+            def refresh_fanc_pull_state():
+                st = fanc_puller.state
+                fanc_download_btn.set_enabled(not st["running"])
+                fanc_cancel_btn.set_enabled(st["running"])
+                fanc_select.set_enabled(not st["running"])
+                if not st["running"] and not st["done"]:
+                    return
+                if st["running"]:
+                    fanc_done_synced["value"] = False
+                    if st.get("cancel_requested"):
+                        fanc_progress.props(add="indeterminate")
+                        fanc_progress_label.text = ""
+                        fanc_status_label.text = (
+                            "Cancelling — finishing the current step...")
+                        return
+                    if st["total"] and st["total"] > 0:
+                        fanc_progress.props(remove="indeterminate")
+                        frac = min(st["current"] / st["total"], 1.0)
+                        fanc_progress.set_value(frac)
+                        fanc_progress_label.text = f"{frac * 100:.1f}%"
+                        fanc_status_label.text = (
+                            f"{st['info']} ({st['current']:,}/"
+                            f"{st['total']:,}) | {_format_eta(st)}")
+                    else:
+                        fanc_progress.props(add="indeterminate")
+                        fanc_progress_label.text = ""
+                        fanc_status_label.text = st["info"]
+                    note = fanc_stall_note(st)
+                    if note:
+                        fanc_status_label.text = (
+                            f"{fanc_status_label.text} | {note}")
+                    return
+                if not st["done"]:
+                    return
+                if not fanc_done_synced["value"]:
+                    fanc_progress.props(remove="indeterminate")
+                    _refresh_fanc_file_status()
+                    refresh_dataset_selector_statuses()
+                    fanc_done_synced["value"] = True
+                if st["error"]:
+                    fanc_status_label.text = "Failed"
+                    fanc_result_label.text = f"❌ {st['error']}"
+                else:
+                    s = st["summary"] or {}
+                    if st["cancelled"]:
+                        fanc_progress_label.text = ""
+                    else:
+                        fanc_progress.set_value(1.0)
+                        fanc_progress_label.text = "100%"
+                    head = ("⏹ Cancelled — completed steps stay local."
+                            if st["cancelled"]
+                            else "✅ FANC download complete.")
+                    fanc_result_label.text = (
+                        f"{head} completed: "
+                        f"{', '.join(s.get('completed', [])) or 'none'} | "
+                        f"{s.get('elapsed_time', 0):.1f}s")
+                    fanc_status_label.text = "Idle"
+
+            fanc_download_btn.on_click(_start_fanc_pull)
+            fanc_cancel_btn.on_click(fanc_puller.cancel)
+            ui.timer(0.5, refresh_fanc_pull_state)
+
         with ui.card().classes("w-full drocat-card"):
             section_header("NeuPrint Dataset Downloads", "download")
             ui.label(
@@ -935,12 +1109,26 @@ def create_settings_tab():
                     from src.utils.flywire_readiness import (
                         flywire_manual_skeleton_instruction,
                     )
-                    from src.flywire_ids import is_banc_dataset, is_fafb_dataset
+                    from src.flywire_ids import (
+                        is_banc_dataset,
+                        is_fafb_dataset,
+                        is_fanc_dataset,
+                    )
                 except ImportError:
                     from utils.flywire_readiness import (
                         flywire_manual_skeleton_instruction,
                     )
-                    from flywire_ids import is_banc_dataset, is_fafb_dataset
+                    from flywire_ids import (
+                        is_banc_dataset,
+                        is_fafb_dataset,
+                        is_fanc_dataset,
+                    )
+                if is_fanc_dataset(dataset):
+                    message = flywire_manual_skeleton_instruction(dataset)
+                    skeleton_status.text = "Skeletons unavailable (FANC)"
+                    skeleton_result.text = f"❌ {message}"
+                    ui.notify(message, type="warning")
+                    return
                 if is_fafb_dataset(dataset):
                     message = flywire_manual_skeleton_instruction(dataset)
                     skeleton_status.text = "Manual download required (FAFB)"
@@ -1354,6 +1542,25 @@ def create_settings_tab():
                     <p class="mt-3 font-bold" style="color:var(--drocat-cobalt)">4. Verify before running analysis</p>
                     <p>The selected dataset root should contain <code>&lt;dataset&gt;_allneurons_neuron_df.parquet</code> (and CSV) and <code>&lt;dataset&gt;_merged_connections.parquet</code>. Click <b>Refresh</b> above and look for <b>ready</b> status chips.</p>
                     <p style="color:var(--drocat-warn)"><b>BANC has no <code>force_API_fetching</code> or CAVE fallback.</b> Pathfinding, network visualization, tabular analysis, and skeleton visualization use the BANC public-release tables/SWCs.</p>
+                </div>
+                """)
+
+            with ui.expansion("FANC v1816 (VNC) · public-bucket downloads (no token)", icon="download").classes("w-full"):
+                ui.html("""
+                <div style="color:var(--drocat-navy)" class="text-sm">
+                    <p><b>FANC downloads are automatic and token-free</b> from the public release bucket (CAVE snapshot <code>v1816</code>, CC-BY 4.0): selecting <code>fanc_v1816</code> in a tool prepares the necessary tables and caches on first use. The <b>FANC Dataset Downloads</b> card on this tab fetches them explicitly (~197 MB from the bucket, ~1 GB total on disk after conversion and cache building).</p>
+
+                    <p class="mt-3 font-bold" style="color:var(--drocat-cobalt)">Dataset identifier and community draft scope</p>
+                    <p>Use <code>fanc_v1816</code> (bare <code>fanc</code> resolves to <code>fanc_v1816</code>). FANC is the female adult ventral nerve cord (VNC) connectome with 42 neuropil ROIs (e.g. <code>IntTct_L</code>) and 22,007 neurons (community draft: 8,340 proofread).</p>
+
+                    <p class="mt-3 font-bold" style="color:var(--drocat-cobalt)">CLI alternative</p>
+                    <pre style="white-space:pre-wrap"><code>python src/FANC_file_converter.py</code></pre>
+                    <p>Converted tables land under <code>datasets/fanc_v1816/</code> and connection caches (including the per-neuropil sidecar) land under <code>cache/fanc_v1816/</code>.</p>
+
+                    <p class="mt-3 font-bold" style="color:var(--drocat-cobalt)">Verify before running analysis</p>
+                    <p>The dataset root should contain <code>fanc_v1816_allneurons_neuron_df.parquet</code> (and CSV) and <code>fanc_v1816_merged_connections.parquet</code>. Click <b>Refresh</b> above and look for <b>ready</b> metadata and connectivity chips.</p>
+
+                    <p style="color:var(--drocat-warn)"><b>No neuron skeletons / 3D neuron rendering yet.</b> The public FANC release bucket publishes neuron meshes rather than SWC skeletons, so 3D neuron rendering and Morphology Find Similar / Comparison are disabled for FANC. Connectivity, pathfinding, cross-dataset comparison, and type mapping are fully supported without a FlyWire/Codex or CAVE token.</p>
                 </div>
                 """)
 

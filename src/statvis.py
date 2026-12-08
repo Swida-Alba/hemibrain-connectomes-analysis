@@ -62,6 +62,7 @@ try:
     from .flywire_ids import (
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_flywire_dataset,
         is_local_connectome_dataset,
         normalize_flywire_body_id,
@@ -72,6 +73,7 @@ except ImportError:
     from flywire_ids import (
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_flywire_dataset,
         is_local_connectome_dataset,
         normalize_flywire_body_id,
@@ -732,7 +734,8 @@ def _get_neuron_df(dataset: str = 'male-cns:v0.9', verbose: bool = False) -> pd.
     # FAFB and BANC both use exact local-release tables, but they remain
     # separate sources and therefore use separate cache namespaces.
     if is_local_connectome_dataset(dataset):
-        cache_prefix = "banc" if is_banc_dataset(dataset) else "flywire"
+        cache_prefix = ("banc" if is_banc_dataset(dataset)
+         else "fanc" if is_fanc_dataset(dataset) else "flywire")
         cache_key = f"{cache_prefix}_{dataset}"
         if cache_key in _NEURON_DF_CACHE:
             return _NEURON_DF_CACHE[cache_key]['neuron_df'].copy()
@@ -751,7 +754,8 @@ def _get_neuron_df(dataset: str = 'male-cns:v0.9', verbose: bool = False) -> pd.
                 _NEURON_DF_CACHE[cache_key] = {'neuron_df': full_neuron_df}
                 return full_neuron_df.copy()
         except Exception as e:
-            source = "BANC" if is_banc_dataset(dataset) else "FAFB"
+            source = ("BANC" if is_banc_dataset(dataset)
+                      else "FANC" if is_fanc_dataset(dataset) else "FAFB")
             raise FileNotFoundError(f"Could not load {source} data: {e}")
         
         raise FileNotFoundError(f"Dataset '{dataset}' not found locally")
@@ -1550,6 +1554,8 @@ def _get_coverage_notes(dataset_name):
         'fafb': "Full adult female brain. Complete brain coverage with optic lobes.",
         'optic-lobe': "Optic lobe only. Missing: central brain, VNC.",
         'banc': "Full brain and VNC connectome.",
+        'fanc': "Female adult nerve cord (VNC) connectome — community draft, "
+                "snapshot CAVE v1816 (41% of central neurons proofread).",
     }
     dataset_lower = dataset_name.lower()
     for key, note in notes.items():
@@ -2120,7 +2126,8 @@ def getNeurons(requiredNeurons, dataset='hemibrain:v1.2.1', custom_group_names=N
                 dataset_short = dataset.split('_')[1] if '_' in dataset else dataset
                 
                 # Check if already cached
-                cache_prefix = "banc" if is_banc_dataset(dataset) else "flywire"
+                cache_prefix = ("banc" if is_banc_dataset(dataset)
+         else "fanc" if is_fanc_dataset(dataset) else "flywire")
                 cache_key = f"{cache_prefix}_{dataset}"
                 if cache_key in _NEURON_DF_CACHE:
                     if verbose:

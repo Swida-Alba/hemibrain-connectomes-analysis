@@ -87,6 +87,7 @@ try:
     from .flywire_ids import (
         body_id_to_api_int,
         is_banc_dataset,
+        is_fanc_dataset,
         is_flywire_dataset,
         is_local_connectome_dataset,
         neuprint_dataset_name,
@@ -97,6 +98,7 @@ except ImportError:
     from flywire_ids import (
         body_id_to_api_int,
         is_banc_dataset,
+        is_fanc_dataset,
         is_flywire_dataset,
         is_local_connectome_dataset,
         neuprint_dataset_name,
@@ -5065,6 +5067,12 @@ def fetch_skeleton_on_demand(dataset: str, body_id: int,
         simplification = 0
     root = Path(project_root) if project_root else Path(__file__).parent.parent
 
+    if is_fanc_dataset(dataset):
+        # The public FANC bucket publishes neuron meshes, not SWC skeletons:
+        # there is no per-neuron skeleton source yet.  Never let the request
+        # fall through to the FAFB or NeuPrint paths below.
+        return None
+
     if is_banc_dataset(dataset):
         # BANC fetches official SWCs from the public release bucket (the
         # CAVE graphene/mesh path below is FAFB-only).
@@ -5607,6 +5615,13 @@ def fetch_skeletons_on_demand_batch(
         return {}
 
     root = Path(project_root) if project_root else Path(__file__).parent.parent
+    if is_fanc_dataset(dataset):
+        # FANC has no SWC skeleton batch source in Milestone 1; never fall
+        # through to the NeuPrint batch fetcher.
+        if progress_callback:
+            progress_callback(0, len(requested),
+                              "FANC skeletons unavailable (meshes only)")
+        return {}
     flywire = is_flywire_dataset(dataset)
     banc = is_banc_dataset(dataset)
     if banc:
@@ -6466,6 +6481,15 @@ class MorphologyComparer:
         self._log(f"Morphological similarity: query={self.query} dataset={self.dataset} "
                   f"method={self.method} level={self.level} metric={self.metric} "
                   f"candidate_source={source}")
+
+        # FANC has no per-neuron skeletons: its public bucket publishes
+        # neuron meshes only.  Refuse with the reason instead of letting the
+        # request fall into the FAFB/CAVE pipeline.
+        if is_fanc_dataset(self.dataset):
+            raise FlyWireSkeletonAccessError(
+                "FANC morphological similarity is unavailable: the public "
+                "FANC release publishes neuron meshes, not SWC skeletons."
+            )
 
         # BANC similarity is deliberately deferred: find-similar on the
         # public L2/full skeletons needs its own vector-quality validation

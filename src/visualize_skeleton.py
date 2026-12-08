@@ -197,6 +197,7 @@ try:
         dataset_folder,
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
         normalize_flywire_body_id,
         normalize_flywire_body_ids,
@@ -208,6 +209,7 @@ except ImportError:
         dataset_folder,
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
         normalize_flywire_body_id,
         normalize_flywire_body_ids,
@@ -8655,8 +8657,11 @@ class VisualizeSkeleton:
             
         if not isinstance(self.client_type, str):
             errors.append(f"client_type must be a string, got {type(self.client_type).__name__}")
-        elif self.client_type not in ('neuprint', 'flywire', 'banc'):
-            errors.append(f"client_type must be 'neuprint', 'flywire' or 'banc', got '{self.client_type}'")
+        elif self.client_type not in ('neuprint', 'flywire', 'banc', 'fanc'):
+            errors.append(
+                f"client_type must be 'neuprint', 'flywire', 'banc' or 'fanc', "
+                f"got '{self.client_type}'"
+            )
 
         if not isinstance(self.output_format, str):
             errors.append(f"output_format must be a string, got {type(self.output_format).__name__}")
@@ -9401,7 +9406,7 @@ class VisualizeSkeleton:
             project_root=self.script_path,
         )
         self._flywire_skeleton_access = flywire_access
-        if flywire_access.get('is_banc'):
+        if flywire_access.get('is_banc') or flywire_access.get('is_fanc'):
             require_flywire_skeleton_access(
                 self.dataset,
                 project_root=self.script_path,
@@ -9451,11 +9456,19 @@ class VisualizeSkeleton:
         # Initialize list to store meshes for export
         self.exportable_meshes = []
         
-        # BANC normalization first (integration plan §I): a standalone
-        # public-bucket source — never present as a NeuPrint or FAFB
-        # client. Keep the BANC check explicit so its source remains visible
-        # even when legacy ``flywire_BANC_*`` aliases are supplied.
-        if is_banc_dataset(self.dataset):
+        # FANC and BANC normalization first: standalone public-bucket sources —
+        # never present as a NeuPrint or FAFB client.
+        if is_fanc_dataset(self.dataset):
+            if self.client_type not in ('neuprint', 'fanc'):
+                raise ValueError(
+                    f"client_type='{self.client_type}' is not valid for "
+                    f"FANC dataset '{self.dataset}': use 'fanc' or the default "
+                    "'neuprint', which normalizes to it."
+                )
+            if self.client_type != 'fanc':
+                self.client_type = 'fanc'
+                self._vprint(f"Auto-detected client_type='fanc' from dataset '{self.dataset}'", level='full')
+        elif is_banc_dataset(self.dataset):
             if self.client_type not in ('neuprint', 'banc'):
                 raise ValueError(
                     f"client_type='{self.client_type}' is not valid for "
@@ -9499,7 +9512,7 @@ class VisualizeSkeleton:
             )
 
         # Auto-detect version from dataset if not provided
-        if self.client_type in ('flywire', 'banc') and self.version is None:
+        if self.client_type in ('flywire', 'banc', 'fanc') and self.version is None:
             import re
             # Look for v783 or version 783
             match = re.search(r'v(\d+)', self.dataset)
@@ -9511,7 +9524,9 @@ class VisualizeSkeleton:
         # (belt and suspenders: the 'banc' normalization above already
         # keeps BANC out — this guard also protects direct constructions
         # that bypass __post_init__.)
-        if self.client_type == 'neuprint' and not is_banc_dataset(self.dataset):
+        if (self.client_type == 'neuprint'
+                and not is_banc_dataset(self.dataset)
+                and not is_fanc_dataset(self.dataset)):
             import neuprint
             
             # Use provided client if available

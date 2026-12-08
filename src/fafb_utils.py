@@ -12,10 +12,15 @@ from pathlib import Path
 try:
     from .flywire_ids import (
         is_banc_dataset,
+        is_fanc_dataset,
         normalize_flywire_id_columns,
     )
 except ImportError:
-    from flywire_ids import is_banc_dataset, normalize_flywire_id_columns
+    from flywire_ids import (
+        is_banc_dataset,
+        is_fanc_dataset,
+        normalize_flywire_id_columns,
+    )
 
 def extract_gz(file_path, output_path):
     """Extract a .gz file."""
@@ -72,6 +77,14 @@ def prepare_flywire_data(data_dir):
         raise FileNotFoundError(
             f"Prepared BANC tables are missing from {data_dir}. "
             "Run BANC_file_converter.ensure_banc_data first."
+        )
+
+    # FANC likewise: its tables come from the public CAVE snapshot through
+    # its own converter, never from FAFB's Codex downloads.
+    if is_fanc_dataset(dataset_name):
+        raise FileNotFoundError(
+            f"Prepared FANC tables are missing from {data_dir}. "
+            "Run FANC_file_converter.ensure_fanc_data first."
         )
 
     # Fallback to legacy names or uncompressed files in downloads
@@ -173,7 +186,8 @@ def get_fafb_skeleton_zip(data_dir):
     """Get path to skeleton zip file."""
     data_path = Path(data_dir)
 
-    if is_banc_dataset(data_path.name):
+    # Public-bucket releases carry no FAFB healed skeleton zip.
+    if is_banc_dataset(data_path.name) or is_fanc_dataset(data_path.name):
         return None
     
     # 1. Check for standardized name (from FAFB_file_converter)
@@ -208,7 +222,7 @@ def get_fafb_skeleton_bundle(data_dir):
     when no zip exists.  Returns None when neither exists.
     """
     data_path = Path(data_dir)
-    if is_banc_dataset(data_path.name):
+    if is_banc_dataset(data_path.name) or is_fanc_dataset(data_path.name):
         return None
     try:
         from fafb_bundle import open_bundle

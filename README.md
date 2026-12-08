@@ -29,7 +29,7 @@ DROCAT is a Python toolkit for analyzing and visualizing connectome data from **
   - [Quick Start](#quick-start)
   - [Documentation](#documentation)
   - [Supported Datasets](#supported-datasets)
-    - [FAFB + standalone BANC local releases (3)](#fafb--standalone-banc-local-releases-3)
+    - [FAFB + standalone BANC / FANC local releases (4)](#fafb--standalone-banc--fanc-local-releases-4)
   - [What's New in v4.5.0](#whats-new-in-v450)
   - [Releases](#releases)
   - [Contributing](#contributing)
@@ -42,7 +42,7 @@ DROCAT is a Python toolkit for analyzing and visualizing connectome data from **
 
 | Feature | Details |
 | --- | --- |
-| **Dataset Support** | NeuPrint (hemibrain, male-cns, optic-lobe, manc) + FAFB + standalone BANC releases, inter-dataset analysis |
+| **Dataset Support** | NeuPrint (hemibrain, male-cns, optic-lobe, manc) + FAFB + standalone BANC + FANC releases, inter-dataset analysis |
 | **EM↔LM Mapping** | NeuronBridge integration for GAL4/Split-GAL4 driver line discovery |
 | **Visualization** | 3D skeletons, interactive networks, Sankey diagrams, heatmaps |
 | **Similarity Tabs** | Connectivity (find similar + comparison, cross-dataset capable) and Morphology (find similar, intra-dataset) with connectivity-expanded candidates, ROI filtering, full-morphology downloads. Morphology find similar defers BANC pending skeleton vector-quality validation; the morphology comparison itself runs on BANC with a provisional-scores warning (BANC 3D visualization and pathfinding are supported) |
@@ -120,7 +120,7 @@ Every UI panel links to its own instruction guide (see [docs/ui_guides/README.ht
 
 ## Supported Datasets
 
-All NeuPrint server datasets are supported (verified against `api.neuprint.janelia.org`), plus the FAFB and standalone BANC local releases. NeuPrint datasets are fetched automatically; FAFB uses local Codex files — auto-downloadable from the Settings tab with a FlyWire Codex token (skeletons also fetch lazily per neuron) — plus an advanced optional CAVE fallback (config-file only), while BANC uses its public release bucket with no CAVE token (see the Settings tab).
+All NeuPrint server datasets are supported (verified against `api.neuprint.janelia.org`), plus the FAFB and standalone BANC / FANC local releases. NeuPrint datasets are fetched automatically; FAFB uses local Codex files — auto-downloadable from the Settings tab with a FlyWire Codex token (skeletons also fetch lazily per neuron) — plus an advanced optional CAVE fallback (config-file only), while BANC and FANC use their public release buckets with no CAVE token (see the Settings tab).
 
 <details>
 <summary><b>NeuPrint (11 datasets)</b> — male-cns, hemibrain, optic-lobe, manc, fib19, mushroombody</summary>
@@ -141,17 +141,20 @@ All NeuPrint server datasets are supported (verified against `api.neuprint.janel
 
 </details>
 
-### FAFB + standalone BANC local releases (3)
+### FAFB + standalone BANC / FANC local releases (4)
 
 | Dataset | Description |
 | --- | --- |
 | `flywire_FAFB_v783` | Female Adult Fly Brain (FAFB v783, 139,255 neurons) |
 | `banc_v888` | Brain and Nerve Cord (BANC v888; standalone public-bucket tables + skeletons) |
 | `banc_v626` | Brain and Nerve Cord, older (BANC v626; standalone public-bucket tables + skeletons) |
+| `fanc_v1816` | Female Adult Nerve Cord (FANC, CAVE snapshot v1816; 22,007 neurons, 45.1M synapses, 42 neuropils; standalone public-bucket tables) |
 
 > BANC (Brain And Nerve Cord) is a standalone source analyzed from its own public release bucket as `banc_v888`/`banc_v626` — neuron metadata and connections prepare automatically (~134 MB once, no login or CAVE token), and 3D skeletons are fetched on demand and cached, so no bulk skeleton download is required. The NeuPrint server metadata also lists a hidden `banc:v888` entry, but it is not queryable through the NeuPrint API; the supported BANC path is the standalone local release above, not the NeuPrint-backed one.
 
-📖 **[FAFB + BANC Setup Guide](docs/FLYWIRE_USAGE.md)** · **[Available ROI Meshes](docs/AVAILABLE_ROIS.md)** · **[BANC Integration Guide](docs/BANC_INTEGRATION.md)**
+> FANC (Female Adult Nerve Cord) is a standalone source analyzed from the public CC-BY snapshot of its release bucket as `fanc_v1816` — neuron metadata, neuropil tables and **unthresholded** connections prepare automatically (~1.1 GB once: a 191 MB download plus derived tables and caches; no login, no token). It is a **community draft**: 8,340 of 22,007 neurons are proofread, 4,134 carry an identity label (MANC's systematic nomenclature), and 16.7% of synapses connect two annotated neurons — every run states this scope. Connectivity, pathfinding, comparison and type mapping are supported; the release publishes neuron meshes rather than skeletons, so 3D neuron rendering and morphology are not available for it yet.
+
+📖 **[FAFB + BANC Setup Guide](docs/FLYWIRE_USAGE.md)** · **[Available ROI Meshes](docs/AVAILABLE_ROIS.md)** · **[BANC Integration Guide](docs/BANC_INTEGRATION.md)** · **[FANC Integration Guide](docs/FANC_INTEGRATION.md)**
 
 ---
 
@@ -174,7 +177,7 @@ All NeuPrint server datasets are supported (verified against `api.neuprint.janel
 
 ## Releases
 
-DROCAT ships one versioned branch per release (`v4.5.0`, `v4.4.5`, …), each mirrored as a Git tag and a [GitHub Release](https://github.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis/releases). The default branch tracks the current release, and every release pins its own conda environment name (`drocat-<version>`), so multiple versions can coexist on one machine.
+DROCAT ships one versioned branch per release (`v4.5.1`, `v4.5.0`, …), each mirrored as a Git tag and a [GitHub Release](https://github.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis/releases). The default branch tracks the current release, and every release pins its own conda environment name (`drocat-<version>`), so multiple versions can coexist on one machine.
 
 | Release | Date | Highlights |
 | --- | --- | --- |

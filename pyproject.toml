@@ -137,6 +137,7 @@ package-dir = {"" = "src"}
 py-modules = [
     "BANC_file_converter",
     "FAFB_file_converter",
+    "FANC_file_converter",
     "banc_public_data",
     "build_connection_cache",
     "build_connectivity_profile_cache",
@@ -148,6 +149,7 @@ py-modules = [
     "connection_ratio_paths",
     "fafb_bundle",
     "fafb_utils",
+    "fanc_public_data",
     "flylight_downloader",
     "flywire_ids",
     "flywire_mesh_cache",

@@ -21,8 +21,8 @@ local_data/
 # App-owned neuron indexes ("system files").  ``neuron_indexes/*`` ignores
 # every dataset folder, so pull-built indexes for any current or future
 # dataset stay untracked automatically.  The bundled seeds for male-cns v1.0,
-# FAFB v783, and BANC v888 are the only re-includes; shipping a NEW seed
-# requires adding its re-include lines here (plus the seed files themselves).
+# FAFB v783, BANC v888, and FANC v1816 are the only re-includes; shipping a
+# NEW seed requires adding its re-include lines here (plus the seed files).
 neuron_indexes/*
 !neuron_indexes/manifest.json
 !neuron_indexes/male-cns_v1_0/
@@ -34,6 +34,9 @@ neuron_indexes/*
 !neuron_indexes/banc_v888/
 !neuron_indexes/banc_v888/neuron_index.parquet
 !neuron_indexes/banc_v888/neuron_index_search.parquet
+!neuron_indexes/fanc_v1816/
+!neuron_indexes/fanc_v1816/neuron_index.parquet
+!neuron_indexes/fanc_v1816/neuron_index_search.parquet
 
 # Raw ROI-sensitive segmentation downloads, generated visualizations, and
 # the local reproducibility plan. Kept on disk only, never committed.

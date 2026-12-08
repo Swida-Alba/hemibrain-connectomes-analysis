@@ -37,6 +37,7 @@ DATASET_ABBREVIATIONS = {
     "flywire_fafb": "FAFB",
     "fafb": "FAFB",
     "flywire_banc": "BANC",
+    "fanc": "FANC",
     # bare flywire identifiers refer to the FAFB dataset in DROCAT
     "flywire": "FAFB",
 }
@@ -61,6 +62,14 @@ _BANC_LEGACY_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 
+# FANC (the female adult nerve cord connectome) is a standalone public-bucket
+# release like BANC.  Only the public CAVE snapshots are datasets; the bare
+# alias pins to the newest snapshot so it can never straddle two releases.
+FANC_RELEASES = ("v1816",)
+DEFAULT_FANC_RELEASE = FANC_RELEASES[-1]
+_FANC_NAME_RE = re.compile(
+    r"^fanc(?:[_-](v\d+(?:[._]\d+)*))?$", re.IGNORECASE)
+
 
 def canonical_dataset_name(dataset) -> str:
     """Return the canonical dataset identifier for *dataset*.
@@ -70,14 +79,20 @@ def canonical_dataset_name(dataset) -> str:
     default BANC release ``banc_v626`` — the same pin the cross-dataset type
     mapper applies — so the unversioned alias can never straddle the two
     BANC releases (v626 and v888 are distinct datasets with distinct id
-    spaces).  Every other identifier — including the hidden NeuPrint
-    ``banc:v888`` colon form and the FAFB release — passes through unchanged.
+    spaces).  FANC folds the same way: ``fanc-v1816`` becomes ``fanc_v1816``
+    and bare ``fanc`` pins to ``fanc_v1816``.  Every other identifier —
+    including the hidden NeuPrint ``banc:v888`` colon form and the FAFB
+    release — passes through unchanged.
     """
     text = str(dataset or "").strip()
     match = _BANC_LEGACY_NAME_RE.match(text)
     if match:
         version = next((group for group in match.groups() if group), None)
         return f"banc_{version.lower()}" if version else "banc_v626"
+    match = _FANC_NAME_RE.match(text)
+    if match:
+        version = next((group for group in match.groups() if group), None)
+        return f"fanc_{version.lower()}" if version else f"fanc_{DEFAULT_FANC_RELEASE}"
     return text
 
 

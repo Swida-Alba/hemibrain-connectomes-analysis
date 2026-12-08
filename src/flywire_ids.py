@@ -45,6 +45,17 @@ def is_banc_dataset(dataset: object) -> bool:
     return "banc" in str(dataset or "").strip().lower()
 
 
+def is_fanc_dataset(dataset: object) -> bool:
+    """Return whether *dataset* identifies a standalone FANC release.
+
+    FANC (the female adult nerve cord connectome) is analyzed from the public
+    CAVE snapshot in its release bucket, like standalone BANC, and never
+    through FlyWire/Codex or neuPrint.
+    """
+
+    return "fanc" in str(dataset or "").strip().lower()
+
+
 def is_fafb_dataset(dataset: object) -> bool:
     """Return whether *dataset* identifies a FAFB release.
 
@@ -52,12 +63,12 @@ def is_fafb_dataset(dataset: object) -> bool:
     ``flywire_FAFB_v783``), or by the bare aliases ``flywire`` / ``fafb``.
     A generic ``flywire_*`` prefix is *not* enough: the prefix is historical
     and standalone BANC once carried it, so it is explicitly excluded even
-    for a legacy ``flywire_BANC_*`` alias.  Callers that need either local
+    for a legacy ``flywire_BANC_*`` alias.  Callers that need any local
     release must use :func:`is_local_connectome_dataset`.
     """
 
     normalized = canonical_dataset_name(str(dataset or "").strip()).lower()
-    if is_banc_dataset(normalized):
+    if is_banc_dataset(normalized) or is_fanc_dataset(normalized):
         return False
     return normalized in {"flywire", "fafb"} or "fafb" in normalized
 
@@ -75,9 +86,10 @@ def is_flywire_dataset(dataset: object) -> bool:
 
 
 def is_local_connectome_dataset(dataset: object) -> bool:
-    """Return whether *dataset* is a local FAFB or standalone BANC release."""
+    """Return whether *dataset* is a local FAFB, BANC or FANC release."""
 
-    return is_fafb_dataset(dataset) or is_banc_dataset(dataset)
+    return (is_fafb_dataset(dataset) or is_banc_dataset(dataset)
+            or is_fanc_dataset(dataset))
 
 
 def dataset_folder(dataset: object) -> str:
@@ -102,8 +114,8 @@ def neuprint_dataset_name(dataset: object) -> str:
     server, and the underscore form resolves happily against the local tables,
     profile caches and folder names — so a run launched with it loses every
     remote fetch while nothing local complains.  Use this ONLY at the NeuPrint
-    boundary: FAFB and standalone BANC are analyzed from local releases and
-    must keep their own identifiers.
+    boundary: FAFB and the standalone BANC / FANC releases are analyzed from
+    local releases and must keep their own identifiers.
     """
 
     text = canonical_dataset_name(dataset).strip()

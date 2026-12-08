@@ -1444,6 +1444,8 @@ class ComparisonParameters:
         'banc': 'B',
         'flywire_banc': 'B',
         'flywire-banc': 'B',
+        # 'A' = adult nerve cord: 'F' is FAFB and 'C'/'N' are MANC
+        'fanc': 'A',
         'hemibrain': 'H',
         'hemi': 'H',
         'optic-lobe': 'O',
@@ -1465,6 +1467,7 @@ class ComparisonParameters:
         'banc': 'BANC',
         'flywire_banc': 'BANC',
         'flywire-banc': 'BANC',
+        'fanc': 'FANC',
         'hemibrain': 'HEMI',
         'hemi': 'HEMI',
         'optic-lobe': 'OL',
@@ -2873,15 +2876,18 @@ def canonical_source_rank(dataset: str) -> int:
     When a canonical type row is observed in several datasets, the report's
     Sources table picks the observation from the highest-priority dataset:
     ``male-cns`` first, then FAFB/FlyWire, then the other NeuPrint
-    datasets (hemibrain, manc, optic-lobe, ...), and BANC last (its type
-    annotations are the auto-transferred ones). Unknown datasets rank with
-    the other-neuprint tier.
+    datasets (hemibrain, manc, optic-lobe, ...), then BANC (its type
+    annotations are the auto-transferred ones), then FANC last (a community
+    draft in which 19% of neurons carry an identity). Unknown datasets rank
+    with the other-neuprint tier.
     """
     ds = str(dataset or '').lower()
     if 'male-cns' in ds or 'malecns' in ds or 'mcns' in ds:
         return 0
     if 'fafb' in ds or 'flywire' in ds:
         return 1
+    if 'fanc' in ds:
+        return 4
     if 'banc' in ds:
         return 3
     return 2

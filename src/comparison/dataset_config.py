@@ -9,6 +9,7 @@ Dataset Detection:
 - FAFB identifiers (including historical ``flywire_FAFB_*`` names) use the
   FAFB local release path.
 - BANC identifiers use the standalone public BANC release path.
+- FANC identifiers use the standalone public FANC release path.
 - Everything else is a NeuPrint dataset and requires a client for authentication.
 
 Note: Source/target neurons and max_interlayer are now defined in ComparisonParameters
@@ -27,12 +28,14 @@ try:
     from ..flywire_ids import (
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
     )
 except ImportError:  # pragma: no cover - direct package imports
     from flywire_ids import (
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
     )
 
@@ -112,8 +115,13 @@ class DatasetConfig:
         return is_banc_dataset(self.dataset)
 
     @property
+    def is_fanc(self) -> bool:
+        """Check if this is the standalone FANC public release."""
+        return is_fanc_dataset(self.dataset)
+
+    @property
     def is_local(self) -> bool:
-        """Check if this is either supported local release."""
+        """Check if this is any supported local release."""
         return is_local_connectome_dataset(self.dataset)
     
     @property
@@ -156,6 +164,7 @@ class DatasetConfig:
             'is_flywire': self.is_flywire,
             'is_fafb': self.is_fafb,
             'is_banc': self.is_banc,
+            'is_fanc': self.is_fanc,
             'is_local': self.is_local,
             'is_neuprint': self.is_neuprint,
             # Note: client is intentionally excluded
@@ -182,6 +191,8 @@ class DatasetConfig:
     def __repr__(self) -> str:
         if self.is_banc:
             return f"DatasetConfig(dataset='{self.dataset}', type='banc')"
+        if self.is_fanc:
+            return f"DatasetConfig(dataset='{self.dataset}', type='fanc')"
         if self.is_fafb:
             return f"DatasetConfig(dataset='{self.dataset}', type='fafb')"
         return f"DatasetConfig(dataset='{self.dataset}', type='neuprint')"

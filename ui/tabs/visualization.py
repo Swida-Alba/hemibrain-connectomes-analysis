@@ -47,7 +47,7 @@ from ..components.palette_picker import (
     notify_empty_custom_palettes,
 )
 from ..components.edge_list_editor import edge_list_editor
-from ..dataset_service import is_banc_dataset, is_fafb_dataset
+from ..dataset_service import is_banc_dataset, is_fafb_dataset, is_fanc_dataset
 from ..codex_pull import codex_puller
 from .. import layer_style_store
 from visualization_options import default_skeleton_tab_simplification
@@ -266,7 +266,7 @@ def create_skeleton_tab():
 
         with ui.card().classes("w-full drocat-card").props('id="card-skeleton-dataset"'):
             section_header("Dataset", "storage")
-            dataset = dataset_selector(group_recommended=True)
+            dataset = dataset_selector(group_recommended=True, disable_fanc=True)
             output_dir = dir_input(scope="visualization_skeleton")
             # BANC skeleton source selection removed: the chain is unified
             # (888 L2 -> 888 full -> v626 pcg), no per-run choice. The BANC
@@ -1268,6 +1268,13 @@ def create_skeleton_tab():
         return result
 
     async def run_skeleton():
+        if is_fanc_dataset(dataset.value):
+            ui.notify(
+                "3D skeleton rendering is not available for FANC yet "
+                "(public release ships meshes only).",
+                type="warning",
+            )
+            return
         editor_mode = layer_editor_mode["value"]
         rois = roi_select.value or []
 

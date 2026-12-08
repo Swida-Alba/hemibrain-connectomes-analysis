@@ -12,6 +12,7 @@ from ui.config import (
     BANC_DATASETS,
     DATASETS,
     DEFAULTS,
+    FANC_DATASETS,
     FLYWIRE_DATASETS,
     NEUPRINT_DATASETS,
 )
@@ -21,6 +22,7 @@ from ui.dataset_service import (
     dataset_to_folder,
     folder_to_dataset,
     is_banc_dataset,
+    is_fanc_dataset,
     is_flywire_dataset,
 )
 
@@ -39,6 +41,7 @@ NEUPRINT_EXPECTED = {
 }
 FLYWIRE_EXPECTED = {"flywire_FAFB_v783"}
 BANC_EXPECTED = {"banc_v888", "banc_v626"}
+FANC_EXPECTED = {"fanc_v1816"}
 
 
 class _PermissiveTokenManager:
@@ -61,7 +64,15 @@ class TestDatasetLists:
         assert set(NEUPRINT_DATASETS) <= set(DATASETS)
         assert set(FLYWIRE_DATASETS) == FLYWIRE_EXPECTED
         assert set(BANC_DATASETS) == BANC_EXPECTED
+        assert set(FANC_DATASETS) == FANC_EXPECTED
+        assert set(FANC_DATASETS) <= set(DATASETS)
         assert not set(FLYWIRE_DATASETS) & set(BANC_DATASETS)
+        assert not set(FANC_DATASETS) & set(FLYWIRE_DATASETS)
+        assert not set(FANC_DATASETS) & set(BANC_DATASETS)
+        assert not set(FANC_DATASETS) & set(NEUPRINT_DATASETS)
+        assert not set(FANC_DATASETS) & set(DatasetService.NEUPRINT_CANDIDATES)
+        assert set(DatasetService().get_fanc_datasets()) == FANC_EXPECTED
+        assert "fanc_v1816" in DatasetService().get_all_datasets()
 
     def test_banc_v888_not_supported_via_neuprint(self):
         # The NeuPrint server lists banc:v888 as hidden and not queryable;
@@ -102,6 +113,11 @@ class TestDatasetNameConversion:
         assert folder_to_dataset("flywire_BANC_v888") == "banc_v888"
         assert dataset_to_folder("banc:v888") == "banc_v888"
 
+    def test_fanc_folder_roundtrip(self):
+        assert folder_to_dataset("fanc_v1816") == "fanc_v1816"
+        assert dataset_to_folder("fanc_v1816") == "fanc_v1816"
+        assert dataset_to_folder("fanc") == "fanc_v1816"
+
 
 class TestIsFlywireDataset:
     def test_positive(self):
@@ -109,13 +125,15 @@ class TestIsFlywireDataset:
             assert is_flywire_dataset(ds)
 
     def test_negative(self):
-        # BANC must never be classified as FAFB/FlyWire.
+        # BANC and FANC must never be classified as FAFB/FlyWire.
         for ds in ["banc_v626", "banc_v888", "flywire_BANC_v888",
-                   "banc:v888", "male-cns:v0.9", "hemibrain:v1.2.1",
-                   "manc:v1.0"]:
+                   "banc:v888", "fanc_v1816", "fanc",
+                   "male-cns:v0.9", "hemibrain:v1.2.1", "manc:v1.0"]:
             assert not is_flywire_dataset(ds)
             if "banc" in ds.lower():
                 assert is_banc_dataset(ds)
+            if "fanc" in ds.lower():
+                assert is_fanc_dataset(ds)
 
 
 class TestHiddenDatasetFilter:
@@ -736,3 +754,124 @@ class TestServerStates:
 
         monkeypatch.setattr(banc_public_data, "_remote_size", _boom)
         assert svc._probe_banc_bucket()["state"] == SERVER_TIMEOUT
+
+
+class TestFancDatasetService:
+    """Standalone FANC family classification, probes, availability, and counts."""
+
+    def _svc(self, tmp_path):
+        svc = DatasetService()
+        svc._datasets_dir = tmp_path / "datasets"
+        svc._cache_dir = tmp_path / "cache"
+        svc._index_dir = tmp_path / "neuron_indexes"
+        svc._availability_loaded = True
+        return svc
+
+    def test_family_source_and_access_mode(self):
+        from ui.dataset_service import ACCESS_DOWNLOAD_REQUIRED
+        assert DatasetService.family_of("fanc_v1816") == "fanc"
+        assert DatasetService.family_of("fanc") == "fanc"
+        assert DatasetService.source_of("fanc_v1816") == "fanc"
+        assert DatasetService.access_mode_of("fanc_v1816") == (
+            ACCESS_DOWNLOAD_REQUIRED
+        )
+
+    def test_catalog_and_fallback_count_and_display(self, tmp_path):
+        svc = self._svc(tmp_path)
+        svc._availability_loaded = False
+        results, _updated = svc.get_cached_availability()
+        assert "fanc_v1816" in results
+        info = results["fanc_v1816"]
+        assert info.family == "fanc"
+        assert info.source == "fanc"
+        assert info.display_name == "FANC v1816 (VNC)"
+        assert info.neuron_count == 22007
+        assert info.available is False
+        assert "FANC" in (info.error or "")
+
+    def test_probe_server_routes_fanc_to_bucket_probe(self, tmp_path, monkeypatch):
+        from ui.dataset_service import (
+            SERVER_AVAILABLE,
+            SERVER_TIMEOUT,
+            SERVER_UNREACHABLE,
+        )
+        import banc_public_data
+
+        svc = self._svc(tmp_path)
+        probed_urls = []
+
+        def fake_remote_size(url):
+            probed_urls.append(url)
+            return 100307
+
+        monkeypatch.setattr(banc_public_data, "_remote_size", fake_remote_size)
+        res = svc._probe_server("fanc_v1816")
+        assert res["state"] == SERVER_AVAILABLE
+        assert len(probed_urls) == 1
+        assert "lee-lab_female-adult-nerve-cord/CAVE/v1816/" in probed_urls[0]
+
+        # Session cache avoids re-probing until reset.
+        assert svc._probe_server("fanc_v1816")["state"] == SERVER_AVAILABLE
+        assert len(probed_urls) == 1
+
+        # Unreachable and timeout states.
+        svc._fanc_bucket_probe_cache = None
+        monkeypatch.setattr(banc_public_data, "_remote_size", lambda url: None)
+        assert svc._probe_server("fanc_v1816")["state"] == SERVER_UNREACHABLE
+
+        svc._fanc_bucket_probe_cache = None
+        monkeypatch.setattr(
+            banc_public_data,
+            "_remote_size",
+            lambda url: (_ for _ in ()).throw(TimeoutError("timed out")),
+        )
+        assert svc._probe_server("fanc_v1816")["state"] == SERVER_TIMEOUT
+
+    def test_probe_metadata_connectivity_and_local_prepared(self, tmp_path):
+        from ui.dataset_service import CAP_MISSING, CAP_READY
+
+        svc = self._svc(tmp_path)
+        ds_dir = tmp_path / "datasets" / "fanc_v1816"
+        ds_dir.mkdir(parents=True)
+
+        assert svc.probe_metadata("fanc_v1816") == CAP_MISSING
+        assert svc.probe_connectivity("fanc_v1816") == CAP_MISSING
+        assert svc._check_local_prepared("fanc_v1816") is False
+        assert svc.check_dataset_availability("fanc_v1816").available is False
+
+        # Neuron table alone -> metadata ready, connectivity missing, not available.
+        (ds_dir / "fanc_v1816_allneurons_neuron_df.parquet").write_bytes(b"x")
+        assert svc.probe_metadata("fanc_v1816") == CAP_READY
+        assert svc.probe_connectivity("fanc_v1816") == CAP_MISSING
+        assert svc._check_local_prepared("fanc_v1816") is False
+        assert svc.check_dataset_availability("fanc_v1816").available is False
+
+        # Connections alone -> connectivity ready, metadata missing, not available.
+        (ds_dir / "fanc_v1816_allneurons_neuron_df.parquet").unlink()
+        (ds_dir / "fanc_v1816_merged_connections.parquet").write_bytes(b"x")
+        assert svc.probe_metadata("fanc_v1816") == CAP_MISSING
+        assert svc.probe_connectivity("fanc_v1816") == CAP_READY
+        assert svc._check_local_prepared("fanc_v1816") is False
+        assert svc.check_dataset_availability("fanc_v1816").available is False
+
+        # Both tables -> metadata & connectivity ready, locally prepared & available.
+        (ds_dir / "fanc_v1816_allneurons_neuron_df.parquet").write_bytes(b"x")
+        assert svc.probe_metadata("fanc_v1816") == CAP_READY
+        assert svc.probe_connectivity("fanc_v1816") == CAP_READY
+        assert svc._check_local_prepared("fanc_v1816") is True
+        info = svc.check_dataset_availability("fanc_v1816")
+        assert info.available is True
+        assert info.local_prepared is True
+
+    def test_probe_visualization_reports_no_swc_skeletons_reason(self, tmp_path):
+        from ui.dataset_service import CAP_ON_DEMAND, CAP_UNAVAILABLE
+
+        svc = self._svc(tmp_path)
+        state, reason = svc.probe_visualization("fanc_v1816")
+        assert state == CAP_UNAVAILABLE
+        assert state != CAP_ON_DEMAND
+        assert reason and "skeleton" in reason.lower()
+        assert "mesh" in reason.lower()
+        info = svc.check_dataset_availability("fanc_v1816")
+        assert info.visualization_state == CAP_UNAVAILABLE
+        assert info.visualization_source == reason

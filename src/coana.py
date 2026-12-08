@@ -374,6 +374,11 @@ try:
     HAS_BANC_CONVERTER = True
 except ImportError:
     HAS_BANC_CONVERTER = False
+try:
+    import FANC_file_converter
+    HAS_FANC_CONVERTER = True
+except ImportError:
+    HAS_FANC_CONVERTER = False
 
 # Ignore the navis warning
 logging.getLogger('navis').setLevel(logging.WARNING)
@@ -443,15 +448,41 @@ def cache_coverage_mismatches(neuron_index_rows, cached_row_counts):
     return mismatches, complete_flagged
 
 
+def is_public_bucket_release(dataset: str) -> bool:
+    """Whether *dataset* is a standalone public-bucket release (BANC, FANC).
+
+    Both are analyzed from locally prepared tables and have no server API:
+    a request for them must never fall into the FAFB/Codex, CAVE or NeuPrint
+    machinery.  Use this wherever a BANC guard exists only to prevent that
+    fall-through; behaviour that is specific to one release (BANC's bucket
+    SWC chain or product floor, FANC's label pivot) keys on its own
+    predicate instead.
+    """
+    return is_banc_dataset(dataset) or is_fanc_dataset(dataset)
+
+
+def _bucket_release_label(dataset: str) -> str:
+    """'BANC' or 'FANC' — the release named in local-table messages."""
+    return 'BANC' if is_banc_dataset(dataset) else 'FANC'
+
+
+def _bucket_release_preparation(dataset: str) -> str:
+    """The converter entry point that prepares the release's local tables."""
+    if is_banc_dataset(dataset):
+        return 'BANC_file_converter.ensure_banc_data'
+    return 'FANC_file_converter.ensure_fanc_data'
+
+
 def cache_only_skips_local_fetch(dataset: str, cache_only: bool) -> bool:
     """Gate for the layer-expansion cache-only skip.
 
     Cache-only runs skip the local-table fetch for server-backed datasets,
-    but NEVER for BANC: BANC connectivity IS the local merged table (there
-    is no API to fetch instead), so a cache miss must always fall through
-    to it — otherwise the network silently comes back empty.
+    but NEVER for a public-bucket release (BANC, FANC): its connectivity IS
+    the local merged table (there is no API to fetch instead), so a cache
+    miss must always fall through to it — otherwise the network silently
+    comes back empty.
     """
-    return bool(cache_only) and not is_banc_dataset(dataset)
+    return bool(cache_only) and not is_public_bucket_release(dataset)
 
 # ============================================================================
 # Module-level cache for FindAllPath graph data (bodyId-level)
@@ -1821,6 +1852,7 @@ try:
         dataset_folder,
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
         normalize_flywire_body_id,
         normalize_flywire_body_ids,
@@ -1833,6 +1865,7 @@ except ImportError:
         dataset_folder,
         is_banc_dataset,
         is_fafb_dataset,
+        is_fanc_dataset,
         is_local_connectome_dataset,
         normalize_flywire_body_id,
         normalize_flywire_body_ids,
@@ -3604,17 +3637,22 @@ class FindNeuronConnection:
         'neuprint'/'banc'.  Other values are rejected.  The BANC check
         runs FIRST: BANC is normalized to its standalone public-bucket client;
         only FAFB is auto-detected as the FlyWire/Codex-backed client.
+        FANC normalizes the same way to its own standalone 'fanc' source.
         """
-        if is_banc_dataset(self.dataset):
-            if self.client_type not in ('neuprint', 'banc'):
+        if is_banc_dataset(self.dataset) or is_fanc_dataset(self.dataset):
+            bucket_type = 'banc' if is_banc_dataset(self.dataset) else 'fanc'
+            bucket_name = _bucket_release_label(self.dataset)
+            if self.client_type not in ('neuprint', bucket_type):
                 raise ValueError(
                     f"client_type='{self.client_type}' is not valid for "
-                    f"BANC dataset '{self.dataset}': use 'banc' (the "
-                    f"standalone bucket source) or the default 'neuprint', "
-                    f"which normalizes to it.")
-            if self.client_type != 'banc':
-                self.client_type = 'banc'
-                self._vprint(f"Auto-detected client_type='banc' from dataset '{self.dataset}'", level='full')
+                    f"{bucket_name} dataset '{self.dataset}': use "
+                    f"'{bucket_type}' (the standalone bucket source) or the "
+                    f"default 'neuprint', which normalizes to it.")
+            if self.client_type != bucket_type:
+                self.client_type = bucket_type
+                self._vprint(
+                    f"Auto-detected client_type='{bucket_type}' from dataset "
+                    f"'{self.dataset}'", level='full')
             return
 
         if self.client_type == 'neuprint' and is_fafb_dataset(self.dataset):
@@ -3707,6 +3745,93 @@ class FindNeuronConnection:
                 f"BANC tables for {self.dataset} are not available locally; "
                 "follow the download instructions above.")
         BANC_file_converter.build_connection_cache_from_tables(
+            dataset_dir, cache_dir)
+
+    def _ensure_fanc_connection_cache(self):
+        """Refresh FANC's per-release connection cache (init or
+        InitializeNeuronInfo).
+
+        Mirrors :meth:`_ensure_banc_connection_cache`.  A missing/False
+        result means the tables are absent (fresh install): fetch from the
+        public bucket, print instructions on failure, then derive the cache
+        from the restored tables.  Deliberately NOT gated on use_cache: the
+        cache is the local table derivation every FANC path reads.
+        """
+        if not HAS_FANC_CONVERTER:
+            raise RuntimeError(
+                "FANC preparation requires FANC_file_converter, which "
+                "ships with the repository (src/FANC_file_converter.py)."
+            )
+        dataset_safe = dataset_folder(self.dataset)
+        dataset_dir = os.path.join(self.script_path, 'datasets', dataset_safe)
+        cache_dir = os.path.join(self.script_path, 'cache', dataset_safe)
+        cache_ready = False
+        try:
+            cache_ready = FANC_file_converter.build_connection_cache_from_tables(
+                dataset_dir, cache_dir)
+        except Exception as exc:
+            self._vprint(
+                f'  ⚠️ FANC connection cache refresh failed: {exc}',
+                level='simple')
+        if not cache_ready:
+            if not FANC_file_converter.ensure_fanc_data(
+                    self.dataset, dataset_dir):
+                try:
+                    from .utils.flywire_readiness import \
+                        print_download_instructions
+                except ImportError:
+                    from utils.flywire_readiness import \
+                        print_download_instructions
+                print_download_instructions(self.dataset, dataset_dir)
+                raise RuntimeError(
+                    f"FANC tables for {self.dataset} are not available "
+                    "locally; follow the download instructions above.")
+            if not FANC_file_converter.build_connection_cache_from_tables(
+                    dataset_dir, cache_dir):
+                raise RuntimeError(
+                    'FANC connection cache could not be derived from the '
+                    f'restored tables in {dataset_dir}')
+
+    def _prepare_fanc_data(self):
+        """Prepare FANC's standalone local source (public bucket, no auth).
+
+        FANC is neither FlyWire nor NeuPrint: it has no CAVE/NeuPrint
+        server.  Connectivity comes from the bucket-prepared, per-release
+        local tables.  Ensures the converted tables exist and refreshes the
+        per-neuron connection cache whenever the merged table is newer — the
+        pathfinding layer reads the cache, never the merged table directly.
+        """
+        if not self.use_cache:
+            raise RuntimeError(
+                "use_cache=False requires an online connectivity fetch, "
+                "but FANC uses a standalone public-bucket fetch (local "
+                "tables; no auth, no CAVE). Rerun with caching enabled."
+            )
+        if self.force_API_fetching:
+            # force_API_fetching targets CAVE/NeuPrint — meaningless for
+            # FANC's standalone bucket source; local mode applies.
+            self._vprint("⚠️  force_API_fetching=True does not apply to FANC connectivity (local bucket-prepared tables).", level='simple')
+            self._vprint("   Falling back to local data mode.", level='simple')
+            self.force_API_fetching = False
+        dataset_safe = dataset_folder(self.dataset)
+        dataset_dir = os.path.join(self.script_path, 'datasets', dataset_safe)
+        cache_dir = os.path.join(self.script_path, 'cache', dataset_safe)
+
+        if not HAS_FANC_CONVERTER:
+            raise RuntimeError(
+                "FANC preparation requires FANC_file_converter, which ships "
+                "with the repository (src/FANC_file_converter.py)."
+            )
+        if not FANC_file_converter.ensure_fanc_data(self.dataset, dataset_dir):
+            try:
+                from .utils.flywire_readiness import print_download_instructions
+            except ImportError:
+                from utils.flywire_readiness import print_download_instructions
+            print_download_instructions(self.dataset, dataset_dir)
+            raise RuntimeError(
+                f"FANC tables for {self.dataset} are not available locally; "
+                "follow the download instructions above.")
+        FANC_file_converter.build_connection_cache_from_tables(
             dataset_dir, cache_dir)
 
     source_path: str = os.path.dirname(os.path.abspath(__file__))
@@ -4687,7 +4812,7 @@ class FindNeuronConnection:
         self._normalize_client_type()
 
         # Auto-detect version from dataset if not provided
-        if self.client_type in ('flywire', 'banc') and self.version is None:
+        if self.client_type in ('flywire', 'banc', 'fanc') and self.version is None:
             import re
             # Look for v783 or version 783
             match = re.search(r'v(\d+)', self.dataset)
@@ -4696,9 +4821,12 @@ class FindNeuronConnection:
                 self._vprint(f"Auto-detected version={self.version} from dataset '{self.dataset}'", level='full')
         
         # Prepare the local data source: FAFB from local files or CAVE; BANC
-        # from its standalone public-bucket fetch (no auth, no server).
+        # and FANC from their standalone public-bucket fetch (no auth, no
+        # server).
         if is_banc_dataset(self.dataset):
             self._prepare_banc_data()
+        elif is_fanc_dataset(self.dataset):
+            self._prepare_fanc_data()
         elif self.client_type == 'flywire':
             self._prepare_flywire_data()
         
@@ -4707,18 +4835,19 @@ class FindNeuronConnection:
         self._dataset_safe = dataset_safe
         
         # Initialize NeuPrint client if needed
-        if (self.client_type == 'banc' and self.client_hemibrain is None
+        if (self.client_type in ('banc', 'fanc') and self.client_hemibrain is None
                 and self.use_cache):
-            # BANC connectivity is local (bucket-prepared tables): there is
-            # no NeuPrint/CAVE client for it and none is needed. Skip the
-            # client (and its doomed server round-trip) entirely and keep
-            # the run in normal mode, so the local merged-table fallbacks
-            # below stay reachable. Never downgrade BANC to cache_only —
-            # that mode skips the local-table lookups and silently empties
-            # the pathfinding network.
+            # A public-bucket release's connectivity is local
+            # (bucket-prepared tables): there is no NeuPrint/CAVE client for
+            # it and none is needed. Skip the client (and its doomed server
+            # round-trip) entirely and keep the run in normal mode, so the
+            # local merged-table fallbacks below stay reachable. Never
+            # downgrade it to cache_only — that mode skips the local-table
+            # lookups and silently empties the pathfinding network.
             self._vprint(
-                f"BANC dataset '{self.dataset}': using local "
-                "bucket-prepared tables (no NeuPrint client).",
+                f"{_bucket_release_label(self.dataset)} dataset "
+                f"'{self.dataset}': using local bucket-prepared tables "
+                "(no NeuPrint client).",
                 level='full')
         elif self.client_type == 'neuprint' and self.client_hemibrain is None:
             from neuprint import Client, set_default_client, default_client
@@ -4934,12 +5063,12 @@ class FindNeuronConnection:
         if self.client_type != 'neuprint':
             return  # Not using NeuPrint
 
-        if is_banc_dataset(self.dataset):
-            # BANC has no NeuPrint dataset and no connectivity API: its
-            # connectivity comes from the local bucket-prepared tables.
-            # Never create a client (the attempt 404s against the server)
-            # and never downgrade the run to cache_only — the local-table
-            # fallbacks must stay reachable.
+        if is_public_bucket_release(self.dataset) or is_fafb_dataset(self.dataset):
+            # Local connectome releases (FAFB, BANC, FANC) have no NeuPrint
+            # dataset and no NeuPrint connectivity API: their connectivity
+            # comes from local prepared tables. Never create a NeuPrint
+            # client (the attempt 404s against the server) and never
+            # downgrade the run to cache_only.
             return
         
         # In cache-only mode, we don't need a server connection
@@ -5007,9 +5136,10 @@ class FindNeuronConnection:
         tune the chunk size and concurrency of that download.  All fall back to
         the instance fields / defaults when not supplied.
         '''
-        if self.client_type in ('flywire', 'banc'):
+        if self.client_type in ('flywire', 'banc', 'fanc'):
             # Nothing to download: FAFB uses local files or the CAVE API,
-            # and BANC's bucket-prepared tables are complete by construction.
+            # and a public-bucket release's tables (BANC, FANC) are complete
+            # by construction.
             return
         
         # In cache-only mode, skip download attempts
@@ -7731,16 +7861,19 @@ class FindNeuronConnection:
                 neuron_info = pd.concat([neuron_info, extra], ignore_index=True)
             else:
                 # Fallback: fetch from API (batched to bound query/response size)
-                if is_banc_dataset(self.dataset):
-                    # BANC neuron metadata lives only in the locally prepared
-                    # tables; the CAVE annotation API is FAFB-only, so an
-                    # online attempt would silently return nothing.
+                if is_public_bucket_release(self.dataset):
+                    # A public-bucket release's neuron metadata lives only in
+                    # the locally prepared tables; the CAVE annotation API is
+                    # FAFB-only, so an online attempt would silently return
+                    # nothing.
                     self._vprint(
-                        f'  ⚠️ BANC metadata for {len(missing_ids):,} neurons '
+                        f'  ⚠️ {_bucket_release_label(self.dataset)} metadata '
+                        f'for {len(missing_ids):,} neurons '
                         f'requires the locally prepared tables for '
                         f'{self.dataset} '
-                        f'(run BANC_file_converter.ensure_banc_data); '
-                        f'there is no online metadata API for BANC.',
+                        f'(run {_bucket_release_preparation(self.dataset)}); '
+                        f'there is no online metadata API for '
+                        f'{_bucket_release_label(self.dataset)}.',
                         level='always',
                     )
                 else:
@@ -8825,15 +8958,18 @@ class FindNeuronConnection:
         else:
             # Check if we should enforce local-only for FAFB/FlyWire
             if is_flywire and not self.use_cache:
-                if is_banc_dataset(self.dataset):
-                    # BANC neuron metadata lives only in the locally prepared
-                    # tables; the CAVE annotation API is FAFB-only, so an
-                    # online attempt would silently return nothing.
+                if is_public_bucket_release(self.dataset):
+                    # A public-bucket release's neuron metadata lives only in
+                    # the locally prepared tables; the CAVE annotation API is
+                    # FAFB-only, so an online attempt would silently return
+                    # nothing.
                     self._vprint(
-                        f'  ⚠️ BANC neuron metadata requires the locally '
+                        f'  ⚠️ {_bucket_release_label(self.dataset)} neuron '
+                        f'metadata requires the locally '
                         f'prepared tables for {self.dataset} '
-                        f'(run BANC_file_converter.ensure_banc_data); '
-                        f'there is no online metadata API for BANC.',
+                        f'(run {_bucket_release_preparation(self.dataset)}); '
+                        f'there is no online metadata API for '
+                        f'{_bucket_release_label(self.dataset)}.',
                         level='always',
                     )
                     return pd.DataFrame(columns=columns if columns else [])
@@ -8841,9 +8977,10 @@ class FindNeuronConnection:
 
             if is_flywire:
                  self._vprint(f"\n  ⚠️  Local neuron data not found for dataset '{self.dataset}'.", level='full')
-                 if is_banc_dataset(self.dataset):
+                 if is_public_bucket_release(self.dataset):
                      self._vprint(
-                         "  Prepare it with BANC_file_converter.ensure_banc_data "
+                         f"  Prepare it with "
+                         f"{_bucket_release_preparation(self.dataset)} "
                          "(public release bucket).",
                          level='full')
                  else:
@@ -8911,15 +9048,17 @@ class FindNeuronConnection:
         # CAVEDataFetcher searches the public annotation/tag table; a legacy
         # adapter can provide its own type-aware query implementation.
         if is_flywire and not self.use_cache:
-            if is_banc_dataset(self.dataset):
-                # BANC type resolution comes from the locally prepared
-                # tables only; the CAVE annotation tables are FAFB-only,
-                # so an online attempt would silently return nothing.
+            if is_public_bucket_release(self.dataset):
+                # A public-bucket release's type resolution comes from the
+                # locally prepared tables only; the CAVE annotation tables are
+                # FAFB-only, so an online attempt would silently return nothing.
                 self._vprint(
-                    f'  ⚠️ BANC type resolution requires the locally prepared '
+                    f'  ⚠️ {_bucket_release_label(self.dataset)} type '
+                    f'resolution requires the locally prepared '
                     f'tables for {self.dataset} '
-                    f'(run BANC_file_converter.ensure_banc_data); '
-                    f'there is no online metadata API for BANC.',
+                    f'(run {_bucket_release_preparation(self.dataset)}); '
+                    f'there is no online metadata API for '
+                    f'{_bucket_release_label(self.dataset)}.',
                     level='always',
                 )
                 return pd.DataFrame(columns=columns if columns else [])
@@ -9007,9 +9146,10 @@ class FindNeuronConnection:
             # Check if we should enforce local-only for FAFB/FlyWire
             if is_flywire:
                  self._vprint(f"\n  ⚠️  Local neuron data not found for dataset '{self.dataset}'.", level='full')
-                 if is_banc_dataset(self.dataset):
+                 if is_public_bucket_release(self.dataset):
                      self._vprint(
-                         "  Prepare it with BANC_file_converter.ensure_banc_data "
+                         f"  Prepare it with "
+                         f"{_bucket_release_preparation(self.dataset)} "
                          "(public release bucket).",
                          level='full')
                  else:
@@ -9065,13 +9205,15 @@ class FindNeuronConnection:
         Get or create a persistent FAFB CAVEDataFetcher instance.
         Reuses existing fetcher to avoid reconnecting to CAVE server repeatedly.
 
-        BANC is a standalone public-release source and has no CAVE fallback.
-        Keep this guard at the adapter boundary so a future caller cannot
-        accidentally turn a BANC connection request into a FAFB query.
+        BANC and FANC are standalone public-release sources and have no CAVE
+        fallback.  Keep this guard at the adapter boundary so a future caller
+        cannot accidentally turn a bucket-release connection request into a
+        FAFB query.
         '''
-        if is_banc_dataset(self.dataset):
+        if is_public_bucket_release(self.dataset):
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' does not use CAVE; "
+                f"{_bucket_release_label(self.dataset)} dataset "
+                f"'{self.dataset}' does not use CAVE; "
                 "use its locally prepared public-release tables instead."
             )
         if self._cave_fetcher is None:
@@ -9109,9 +9251,10 @@ class FindNeuronConnection:
         --------
         pd.DataFrame : Connection table filtered by specified criteria
         '''
-        if is_banc_dataset(self.dataset):
+        if is_public_bucket_release(self.dataset):
             raise RuntimeError(
-                f"BANC dataset '{self.dataset}' has no CAVE connection path; "
+                f"{_bucket_release_label(self.dataset)} dataset "
+                f"'{self.dataset}' has no CAVE connection path; "
                 "use its locally prepared public-release tables."
             )
         if min_weight is None:
@@ -9656,9 +9799,10 @@ class FindNeuronConnection:
         if not downstream_bodyIds:
             return self._empty_path_connection_frame()
 
-        if is_banc_dataset(self.dataset):
-            # BANC incoming rows come from its own per-version merged table;
-            # never ask FAFB's converter or CAVE for them.
+        if is_public_bucket_release(self.dataset):
+            # A public-bucket release's incoming rows come from its own
+            # per-release merged table; never ask FAFB's converter or CAVE
+            # for them.
             if self.use_cache:
                 dataset_safe = dataset_folder(self.dataset)
                 data_dir = resolve_flywire_dataset_dir(
@@ -9672,7 +9816,12 @@ class FindNeuronConnection:
                 merged_path = next((path for path in candidates if path.exists()), None)
                 if merged_path is not None:
                     try:
-                        full_conn = pd.read_parquet(merged_path)
+                        # Predicate pushdown at the reader: the merged table
+                        # can be tens of millions of rows (FANC v1816 has 31.5M),
+                        # far too many to materialise for a target-rooted query.
+                        full_conn = pd.read_parquet(
+                            merged_path,
+                            filters=[('bodyId_post', 'in', downstream_bodyIds)])
                         for column in ('bodyId_pre', 'bodyId_post'):
                             if column in full_conn.columns:
                                 full_conn[column] = full_conn[column].astype(str)
@@ -9681,13 +9830,16 @@ class FindNeuronConnection:
                         ].copy()
                     except Exception as exc:
                         self._vprint(
-                            f'  ⚠️ Local BANC incoming lookup failed: {exc}',
+                            f'  ⚠️ Local {_bucket_release_label(self.dataset)} '
+                            f'incoming lookup failed: {exc}',
                             level='full')
             raise RuntimeError(
-                f'BANC incoming connections require the locally prepared '
+                f'{_bucket_release_label(self.dataset)} incoming connections '
+                f'require the locally prepared '
                 f'tables for {self.dataset} (run '
-                f'BANC_file_converter.ensure_banc_data); there is no CAVE '
-                f'connectivity fallback for BANC.'
+                f'{_bucket_release_preparation(self.dataset)}); there is no '
+                f'CAVE connectivity fallback for '
+                f'{_bucket_release_label(self.dataset)}.'
             )
 
         if is_fafb_dataset(self.dataset):
@@ -10203,12 +10355,12 @@ class FindNeuronConnection:
             except Exception as e:
                 self._vprint(f"  ⚠️ Error loading local FAFB data: {e}", level='full')
 
-        if (self.use_cache and is_banc_dataset(self.dataset)
+        if (self.use_cache and is_public_bucket_release(self.dataset)
                 and not fetched_locally):
-            # BANC: serve uncached upstream rows from the SAME per-version
-            # merged table the connection cache was derived from.  BANC has
-            # no online connectivity API — never route into the NeuPrint
-            # fetch below.
+            # Public-bucket release (BANC, FANC): serve uncached upstream
+            # rows from the SAME per-release merged table the connection
+            # cache was derived from.  There is no online connectivity API —
+            # never route into the NeuPrint fetch below.
             dataset_safe = dataset_folder(self.dataset)
             merged_path = os.path.join(
                 self.script_path, 'datasets', dataset_safe,
@@ -10240,16 +10392,17 @@ class FindNeuronConnection:
                     api_conn['roi'] = 'WholeBrain'
                 fetched_locally = True
                 self._vprint(f"  ✓ Loaded {len(api_conn)} connections from "
-                             "local BANC tables", level='full')
+                             f"local {_bucket_release_label(self.dataset)} tables", level='full')
 
         if not fetched_locally:
-            if is_banc_dataset(self.dataset):
-                # BANC: no online connectivity API — name the bucket-data
-                # fix, never FAFB's codex instructions.
-                self._vprint(f"\n  ⚠️  Local BANC tables not found for dataset '{self.dataset}'.", level='full')
-                self._vprint("  Run the BANC dataset preparation (public bucket download) or place", level='full')
+            if is_public_bucket_release(self.dataset):
+                # Public-bucket release: no online connectivity API — name
+                # the bucket-data fix, never FAFB's codex instructions.
+                bucket_name = _bucket_release_label(self.dataset)
+                self._vprint(f"\n  ⚠️  Local {bucket_name} tables not found for dataset '{self.dataset}'.", level='full')
+                self._vprint(f"  Run the {bucket_name} dataset preparation (public bucket download) or place", level='full')
                 self._vprint(f"  the tables under: datasets/{dataset_folder(self.dataset)}", level='full')
-                self._vprint("  Skipping the online fetch: BANC has no NeuPrint connectivity API.", level='full')
+                self._vprint(f"  Skipping the online fetch: {bucket_name} has no NeuPrint connectivity API.", level='full')
                 return None
             # Check if we should enforce local-only for FAFB/FlyWire
             if is_local_connectome_dataset(self.dataset):
@@ -10477,7 +10630,7 @@ class FindNeuronConnection:
         use_cave_api = (
             (self.force_API_fetching or not self.use_cache)
             and is_local_connectome_dataset(self.dataset)
-            and not is_banc_dataset(self.dataset)
+            and not is_public_bucket_release(self.dataset)
         )
 
         if use_cave_api:
@@ -10628,7 +10781,7 @@ class FindNeuronConnection:
         use_cave_api = (
             (self.force_API_fetching or not self.use_cache)
             and is_local_connectome_dataset(self.dataset)
-            and not is_banc_dataset(self.dataset)
+            and not is_public_bucket_release(self.dataset)
         )
         if use_cave_api:
             combined = self._fetch_connections_with_cave_api(
@@ -11058,8 +11211,8 @@ class FindNeuronConnection:
                     todo, min_weight)
             elif neuron_path:
                 try:
-                    is_flywire = is_fafb_dataset(self.dataset)
-                    ndf = self._load_local_neuron_df(neuron_path, is_flywire)
+                    is_local = is_local_connectome_dataset(self.dataset)
+                    ndf = self._load_local_neuron_df(neuron_path, is_local)
                     member_rows = ndf[ndf['type'].astype(str).isin(
                         set(todo))]
                     if len(member_rows):
@@ -11076,6 +11229,10 @@ class FindNeuronConnection:
                     self._vprint(
                         f'     ⚠️ Local release type-mass lookup failed: '
                         f'{exc}', level='full')
+        elif self.client_type in ('banc', 'fanc') or is_public_bucket_release(self.dataset):
+            # Standalone public-bucket releases (BANC/FANC) have no online
+            # denominator API; never fall through to NeuPrint fetch_adjacencies.
+            pass
         elif self.client_type == 'flywire':
             # No local release: CAVE is the only complete source.
             try:
@@ -11302,11 +11459,11 @@ class FindNeuronConnection:
             }).astype({'bodyId_post': 'string',
                        'total_incoming_weight': 'float64'})
         
-        # FAFB and BANC have no NeuPrint default client. If local
-        # data was not available, return a correctly typed empty result
-        # rather than trying the NeuPrint fallback and producing a
+        # Local releases (FAFB, BANC, FANC) have no NeuPrint default client.
+        # If local data was not available, return a correctly typed empty
+        # result rather than trying the NeuPrint fallback and producing a
         # misleading client error.
-        if self.client_type in ('flywire', 'banc'):
+        if self.client_type in ('flywire', 'banc', 'fanc'):
             self._vprint(
                 '     ⚠️ Local FAFB/BANC data unavailable for incoming weights',
                 level='full',
@@ -12645,7 +12802,9 @@ class FindNeuronConnection:
                     return result
             except Exception as e:
                 # Re-raise to let caller handle/log the error properly
-                source_name = 'BANC' if is_banc_dataset(self.dataset) else 'FAFB'
+                source_name = (_bucket_release_label(self.dataset)
+                               if is_public_bucket_release(self.dataset)
+                               else 'FAFB')
                 raise RuntimeError(
                     f"Bulk fetch error for {source_name}: "
                     f"{type(e).__name__}: {e}"
@@ -12653,8 +12812,11 @@ class FindNeuronConnection:
 
             # A local-release request must never fall through to the
             # NeuPrint branch when its prepared table is absent.  In
-            # particular, BANC has no NeuPrint or CAVE fallback.
-            source_name = 'BANC' if is_banc_dataset(self.dataset) else 'FAFB'
+            # particular, a public-bucket release (BANC, FANC) has no
+            # NeuPrint or CAVE fallback.
+            source_name = (_bucket_release_label(self.dataset)
+                           if is_public_bucket_release(self.dataset)
+                           else 'FAFB')
             raise RuntimeError(
                 f"Bulk fetch requires the prepared {source_name} local "
                 f"release table for {self.dataset}."
@@ -13777,20 +13939,42 @@ class FindNeuronConnection:
                 'BANC product that omits edges below 3 synapses; ratio '
                 'denominators reflect that product floor.')
 
+    def _apply_fanc_disclosure(self):
+        """State the FANC reconstruction's scope in every run's warnings.
+
+        FANC is a community draft: in the public snapshot most synapses end
+        on segments that are not part of any annotated neuron, so a path is
+        a statement about the annotated subgraph.  The table is unthresholded
+        (no product floor), so nothing is raised here — the scope is
+        disclosed, not enforced.
+        """
+        if not is_fanc_dataset(self.dataset):
+            return
+        self._warn_notes.append(
+            '- [FANC draft reconstruction] the standalone FANC release is a '
+            'community draft (snapshot CAVE v1816): 8,340 of 22,007 neurons '
+            'are proofread and 16.7% of synapses connect two annotated '
+            'neurons. Paths traverse annotated neurons only; incoming-weight '
+            'denominators include inputs from unannotated segments.')
+
     def InitializeNeuronInfo(self):
         self._apply_banc_product_floor()
+        self._apply_fanc_disclosure()
         # The conditioned type denominator is per-query state; reset it at
         # initialization (not after a caller may have pinned a fixture).
         self._type_incoming_conditioned = {}
         self._type_incoming_conditioned_threshold = None
         # Ensure neuprint Client is set for the CORRECT dataset
-        if self.client_type not in ('flywire', 'banc'):
+        if self.client_type not in ('flywire', 'banc', 'fanc'):
             self._ensure_neuprint_client()
-        # BANC: scripts (and the docs' usage pattern) may assign ``dataset``
-        # after construction, so refresh the per-version connection cache
-        # here as well — __post_init__ only covers constructor-passed names.
+        # BANC / FANC: scripts (and the docs' usage pattern) may assign
+        # ``dataset`` after construction, so refresh the per-release
+        # connection cache here as well — __post_init__ only covers
+        # constructor-passed names.
         if is_banc_dataset(self.dataset):
             self._ensure_banc_connection_cache()
+        elif is_fanc_dataset(self.dataset):
+            self._ensure_fanc_connection_cache()
         ''' initialize neuron info '''
         # Step 1 of the 5-step pathfinding/network protocol shared by
         # FindAllPath, FindShortestPath and FindNetwork.

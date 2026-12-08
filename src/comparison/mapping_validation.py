@@ -112,7 +112,7 @@ from comparison.morph_bars import (
     suspicious_qualified,
 )
 from comparison.profile_comparator import ProfileComparator
-from flywire_ids import is_fafb_dataset
+from flywire_ids import is_fafb_dataset, is_fanc_dataset
 try:
     from utils.label_utils import UntypedLabelPolicy
 except ImportError:  # direct src/ execution
@@ -2220,17 +2220,33 @@ def ensure_local_release_data(dataset: str, project_root=None) -> bool:
     validated nothing, because nothing between the CLI and the resolver
     runs the public-bucket preparation that coana / visualize_skeleton /
     the converters all perform. This gate gives the TM VEV entry points
-    the same behaviour: BANC targets auto-prepare on first use; a failed
-    preparation refuses the run instead of resolving against a universe
-    that does not exist. Returns True when the data is present/prepared.
+    the same behaviour: BANC and FANC targets auto-prepare on first use; a
+    failed preparation refuses the run instead of resolving against a
+    universe that does not exist. Returns True when the data is present/prepared.
     """
     from flywire_ids import is_banc_dataset
+    if is_fanc_dataset(dataset):
+        return _prepare_bucket_release_target(
+            dataset, project_root, 'ensure_fanc_data', 'FANC_file_converter')
     if not is_banc_dataset(dataset):
         return True  # NeuPrint targets answer to the cache gates instead
+    return _prepare_bucket_release_target(
+        dataset, project_root, 'ensure_banc_data', 'BANC_file_converter')
+
+
+def _prepare_bucket_release_target(dataset: str, project_root,
+                                   prepare_name: str, converter: str) -> bool:
+    """Auto-prepare one public-bucket release target (BANC or FANC)."""
+    import importlib
     try:
-        from BANC_file_converter import ensure_banc_data
+        prepare = getattr(__import__(converter), prepare_name)
     except ImportError:
-        from .BANC_file_converter import ensure_banc_data  # type: ignore
+        try:
+            module = importlib.import_module(f'..{converter}', __package__)
+        except ImportError as exc:
+            raise RuntimeError(
+                f'{converter} is required to prepare {dataset}') from exc
+        prepare = getattr(module, prepare_name)
     root = Path(project_root) if project_root else \
         Path(__file__).resolve().parents[2]
     # The converter writes ``{dataset_dir}/{name}_*``: dataset_dir is the
@@ -2247,7 +2263,7 @@ def ensure_local_release_data(dataset: str, project_root=None) -> bool:
             .replace(':', '_').replace('.', '_'))
     dataset_dir = root / 'datasets' / safe
     try:
-        return bool(ensure_banc_data(dataset, dataset_dir))
+        return bool(prepare(dataset, dataset_dir))
     except ValueError as exc:
         # an explicit-but-unknown release (R7-1a) — a refusal, not a crash
         print(f'! [TMVEV] target preparation for {dataset} refused: {exc}')
@@ -4221,7 +4237,7 @@ class MappingValidator:
                        if b is not None and str(b).strip()})
         stats = {'requested': len(bids), 'cached': 0, 'fetched': 0,
                  'failed': 0, 'skipped_cap': 0, 'unattempted': 0}
-        if not bids or is_fafb_dataset(dataset):
+        if not bids or is_fafb_dataset(dataset) or is_fanc_dataset(dataset):
             return stats
         try:
             from morphology import find_similar_raw_cache

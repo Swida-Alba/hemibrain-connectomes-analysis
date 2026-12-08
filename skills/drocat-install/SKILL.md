@@ -103,7 +103,10 @@ configured workstation. The verifier needs no network.
   automatically from the Settings tab once a FlyWire Codex token is saved
   (Settings → FAFB Dataset Downloads; skeletons also fetch lazily per neuron);
   BANC (`banc_v626`/`banc_v888`) auto-prepares from its public bucket — no
-  token, no manual downloads.
+  token, no manual downloads. FANC (`fanc_v1816`, a community draft of the
+  female nerve cord) auto-prepares the same way from its public bucket
+  (~1.1 GB once; connectivity and pathfinding only — the release publishes
+  no neuron skeletons).
 
 ## After installation: analysis skills are already local
 

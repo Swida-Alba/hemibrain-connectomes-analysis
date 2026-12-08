@@ -974,12 +974,26 @@ Probes under `local_data/`: `repro_two_flows.py` (surface parity),
   audit).
 - BANC `fafb_alignment_cell_type` is licensed as the fallback-only FAFB
   label lane (2026-09-27 — see §4; never overrides a curated winner and
-  never fills a curated conflict), while `fanc_cell_type` remains
-  deliberately unlicensed. `banc_public_data`'s `_ALT_TYPE_COLUMNS`
+  never fills a curated conflict). `banc_public_data`'s `_ALT_TYPE_COLUMNS`
   continues to fold alignment values into the regenerated
   `Alternative Cell Type(s)` passthrough — coexistence is intended: the
   converter pipeline and the mapper lane read the same source column
   independently.
+- FANC namespace `fanc_v1816` (2026-12-08 — FANC integration plan §D8):
+  `fanc_cell_type` is now licensed as the BANC → FANC curated label lane
+  (`BANC_LABEL_COLUMNS`, `BRIDGE_SOURCE_MAP`
+  `("banc_v626" | "banc_v888", "fanc_cell_type") → {"fanc_v1816"}`,
+  `BRIDGE_STANDARD` rows, `LINKER_COLORS`). FANC is a release-local
+  namespace: its type universe loads from
+  `datasets/fanc_v1816/fanc_v1816_allneurons_neuron_df.csv` through the
+  same `target_paths` table as MANC/hemibrain, and its primary names enter
+  `_dataset_types` — which is all the universal same-name identity with
+  MANC needs (status `bridged` through the derivation walk).
+  `ROUTE_MIDS` licenses `manc:v1.0` / `manc:v1.2.1` as the FANC ↔ male-cns
+  intermediate; that route completes only in the full-map scope, because a
+  `mancType` hop needs a MANC endpoint. `_normalize_dataset_name` folds the
+  bare `fanc` alias to `fanc_v1816`; short code `A`, display name
+  `FANC v1816`.
 - MCNS v0.9 is intentionally name-aliased to v1.0 only for shared primary
   names. Its body IDs remain native, and v0.9-only fallback labels are lower
   tier than the certified v1.0 crosswalk.

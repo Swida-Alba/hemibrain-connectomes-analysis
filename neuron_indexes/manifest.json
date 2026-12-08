@@ -16,6 +16,14 @@
       "search_bytes": 6057124,
       "source": "banc_v888_allneurons_neuron_df.csv"
     },
+    "fanc_v1816": {
+      "dataset": "fanc_v1816",
+      "folder": "fanc_v1816",
+      "index_bytes": 354542,
+      "rows": 22007,
+      "search_bytes": 318972,
+      "source": "fanc_v1816_allneurons_neuron_df.csv"
+    },
     "flywire_FAFB_v783": {
       "dataset": "flywire_FAFB_v783",
       "folder": "flywire_FAFB_v783",
@@ -81,6 +89,6 @@
       "source": "optic-lobe_v1_1_allneurons_neuron_df.csv"
     }
   },
-  "generated_utc": "2026-09-08T17:18:40Z",
+  "generated_utc": "2026-12-08T10:51:04Z",
   "index_dir": "neuron_indexes"
 }

@@ -230,6 +230,11 @@ _REBUILD_NOTES = {
                        "table (runs on next use)",
         "incoming": "Rebuilt alongside the offline connection rebuild",
     },
+    "fanc": {
+        "connections": "Automatic offline rebuild from the local merged "
+                       "table (runs on next use)",
+        "incoming": "Rebuilt alongside the offline connection rebuild",
+    },
 }
 
 
@@ -237,6 +242,8 @@ def _dataset_family(dataset_dir_name: str) -> str:
     lowered = dataset_dir_name.lower()
     if lowered.startswith("banc"):
         return "banc"
+    if lowered.startswith("fanc"):
+        return "fanc"
     if lowered.startswith("flywire_fafb") or lowered.startswith("fafb"):
         return "fafb"
     return "neuprint"

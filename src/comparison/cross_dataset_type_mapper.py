@@ -88,6 +88,7 @@ DATASET_PRIORITY = [
     'hemibrain_v1_2_1',
     'optic-lobe:v1.1',
     'optic-lobe_v1_1',
+    'fanc_v1816',
 ]
 
 # Mapping from dataset names to neuron_df column names
@@ -101,6 +102,9 @@ DATASET_TO_TYPE_COL = {
     # are authoritative rather than the MCNS flywireType crosswalk.
     'banc_v626': 'type',
     'banc_v888': 'type',
+    # FANC carries release-local identity labels (the same systematic
+    # nomenclature MANC uses), so it resolves through its own ``type``.
+    'fanc_v1816': 'type',
     'flywire_FAFB': 'flywireType',
     'banc': 'flywireType',
     'manc:v1.0': 'mancType',
@@ -316,6 +320,15 @@ BRIDGE_STANDARD = {
     ('banc_v626', 'banc_v888'): (
         ('banc_release_crosswalk', 'banc_v626'),
     ),
+    # FANC is reached from BANC through the release's own ``fanc_cell_type``
+    # label column (the FANC namespace is the lowest-priority registry, so
+    # the ordered pair always lists the BANC release first).
+    ('banc_v626', 'fanc_v1816'): (
+        ('fanc_cell_type', 'banc_v626'),
+    ),
+    ('banc_v888', 'fanc_v1816'): (
+        ('fanc_cell_type', 'banc_v888'),
+    ),
     ('male-cns:v0.9', 'male-cns:v1.0'): (
         ('release_alias', 'male-cns:v0.9'),
     ),
@@ -349,6 +362,7 @@ LINKER_COLORS = {
     'hemibrain_cell_type': '#0f766e',
     'banc_release_crosswalk': '#64748b',
     'release_alias': '#334155',
+    'fanc_cell_type': '#f97316',
 }
 
 
@@ -381,6 +395,10 @@ BANC_LABEL_COLUMNS = (
     "malecns_cell_type",
     "manc_cell_type",
     "hemibrain_cell_type",
+    # FANC lane (licensed 2026-12-08, the FANC namespace plan): BANC rows
+    # name a FANC identity label; ``auto:``-prefixed cells must resolve to a
+    # known FANC type to count.
+    "fanc_cell_type",
 )
 BANC_RELEASE_LINKER = "banc_release_crosswalk"
 RELEASE_ALIAS_LINKER = "release_alias"
@@ -466,6 +484,12 @@ BRIDGE_SOURCE_MAP: Dict[tuple, Set[str]] = {
     ("banc_v888", "manc_cell_type"): {"manc:v1.0", "manc:v1.2.1"},
     ("banc_v626", "hemibrain_cell_type"): {"hemibrain:v1.2.1"},
     ("banc_v888", "hemibrain_cell_type"): {"hemibrain:v1.2.1"},
+    # FANC lane: BANC rows carry a FANC identity label.  Direct evidence
+    # only — BANC never connects FANC to another endpoint through this
+    # column (FANC <-> MANC / male-cns go through the universal same-name
+    # identity and the MANC hub, never through a BANC row).
+    ("banc_v626", "fanc_cell_type"): {"fanc_v1816"},
+    ("banc_v888", "fanc_cell_type"): {"fanc_v1816"},
     ("banc_v626", BANC_RELEASE_LINKER): {"banc_v888"},
     ("banc_v888", BANC_RELEASE_LINKER): {"banc_v626"},
     ("male-cns:v0.9", RELEASE_ALIAS_LINKER): {"male-cns:v1.0"},
@@ -498,6 +522,10 @@ ROUTE_MIDS: Dict[frozenset, Set[str]] = {
     frozenset({"manc:v1.2.1", "banc_v888"}): {"male-cns:v1.0"},
     frozenset({"hemibrain:v1.2.1", "manc:v1.0"}): {"male-cns:v1.0"},
     frozenset({"hemibrain:v1.2.1", "manc:v1.2.1"}): {"male-cns:v1.0"},
+    # FANC uses MANC's systematic nomenclature: FANC type -> (same-name
+    # identity) -> MANC type -> (mancType) -> male-cns type.  MANC is the
+    # only licensed intermediate, and only for its certified releases.
+    frozenset({"fanc_v1816", "male-cns:v1.0"}): {"manc:v1.0", "manc:v1.2.1"},
 }
 
 
@@ -517,13 +545,18 @@ def crosswalk_route_licensed(column: str, source_key: str,
     """Endpoint-family licensing for one crosswalk hop (§9I).
 
     ``column`` may appear in a bridge between ``source_key`` and
-    ``target_key`` only when one of the endpoints is a namespace the
+    ``target_key`` only when one of the endpoints — or a licensed
+    intermediate namespace declared in ``ROUTE_MIDS`` for that pair (such
+    as MANC for ``fanc_v1816`` ↔ ``male-cns:v1.0``) — is a namespace the
     column routes to.
     """
+    route_namespaces = {source_key, target_key} | set(
+        ROUTE_MIDS.get(frozenset({source_key, target_key}), ())
+    )
     for (home, col), targets in BRIDGE_SOURCE_MAP.items():
         if col != column or home == BRIDGE_IDENTITY:
             continue
-        if targets & {source_key, target_key}:
+        if targets & route_namespaces:
             return True
     return False
 
@@ -923,8 +956,12 @@ def bridge_is_valid(chain, source_dataset: str, target_dataset: str,
         ]
         if not licensed:
             return False
+        route_namespaces = set(endpoints) | set(
+            ROUTE_MIDS.get(frozenset(endpoints), ())
+        )
         if (column in CROSSWALK_COLUMNS
-                and not any(targets & endpoints for targets in licensed)):
+                and not any(targets & route_namespaces
+                            for targets in licensed)):
             return False
     # Raw self-loop check: two consecutive hops with the same
     # (dataset, column, value) — the ping-pong class (e.g.
@@ -1652,6 +1689,10 @@ class CrossDatasetTypeMapper:
                     'manc_v1_0', 'manc_v1_0_allneurons_neuron_df.csv'),
                 'manc:v1.2.1': (
                     'manc_v1_2_1', 'manc_v1_2_1_allneurons_neuron_df.csv'),
+                # FANC is a release-local namespace like MANC/hemibrain: its
+                # type universe is the ``type`` column of its own table.
+                'fanc_v1816': (
+                    'fanc_v1816', 'fanc_v1816_allneurons_neuron_df.csv'),
             }
             for key, (directory, filename) in target_paths.items():
                 if key not in self._body_id_to_primary:
@@ -2362,6 +2403,7 @@ class CrossDatasetTypeMapper:
             'hemibrain:v1.2.1': {},
             'manc:v1.0': {},
             'manc:v1.2.1': {},
+            'fanc_v1816': {},
         }
         # The crosswalk is being rebuilt, so any previously cached fan-in
         # view of it is stale.
@@ -2384,7 +2426,8 @@ class CrossDatasetTypeMapper:
         # a valid endpoint namespace.  Index those primary names without
         # treating their body IDs as MCNS identities.
         for target_key in (
-                'hemibrain:v1.2.1', 'manc:v1.0', 'manc:v1.2.1'):
+                'hemibrain:v1.2.1', 'manc:v1.0', 'manc:v1.2.1',
+                'fanc_v1816'):
             for body_id, primary in self._body_id_to_primary.get(
                     target_key, {}).items():
                 if primary and not self._is_untyped_value(primary):
@@ -2607,6 +2650,7 @@ class CrossDatasetTypeMapper:
             'malecns_cell_type': {'male-cns:v1.0'},
             'manc_cell_type': {'manc:v1.0', 'manc:v1.2.1'},
             'hemibrain_cell_type': {'hemibrain:v1.2.1'},
+            'fanc_cell_type': {'fanc_v1816'},
         }.get(column, set())
 
     def _banc_label_match_column(self, column: str) -> Optional[str]:
@@ -3975,6 +4019,10 @@ class CrossDatasetTypeMapper:
             return f"male-cns:{version or 'v1.0'}"
         if 'banc' in ds_lower:
             return f"banc_{version or 'v626'}"
+        if 'fanc' in ds_lower:
+            # FANC is a per-release namespace like BANC; the bare alias pins
+            # to the public CAVE snapshot DROCAT ships tables for.
+            return f"fanc_{version or 'v1816'}"
         # banc-flywire §3: shared predicate (BANC returned above;
         # a generic flywire_* prefix is not a FAFB release).
         if is_fafb_dataset(ds_lower):
@@ -4169,6 +4217,8 @@ class CrossDatasetTypeMapper:
         'manc_v1_2_1': 'N',
         'optic-lobe:v1.1': 'O',
         'optic-lobe_v1_1': 'O',
+        'fanc_v1816': 'A',  # A for Adult nerve cord (F is FAFB, N is MANC)
+        'fanc': 'A',
     }
     
     # Full dataset names for hover info
@@ -4190,6 +4240,8 @@ class CrossDatasetTypeMapper:
         'manc_v1_2_1': 'MANC v1.2.1',
         'optic-lobe:v1.1': 'optic-lobe v1.1',
         'optic-lobe_v1_1': 'optic-lobe v1.1',
+        'fanc_v1816': 'FANC v1816',
+        'fanc': 'FANC',
     }
     
     def _get_base_dataset_short_code(self, dataset: str) -> str:
@@ -4213,6 +4265,8 @@ class CrossDatasetTypeMapper:
             return 'H'
         if 'manc' in ds_lower:
             return 'N'
+        if 'fanc' in ds_lower:
+            return 'A'
         if 'optic' in ds_lower:
             return 'O'
         return (str(dataset)[:1] or 'X').upper()
@@ -5268,7 +5322,8 @@ class CrossDatasetTypeMapper:
         # selection must never read through the v626 column).
         all_datasets = ['male-cns:v1.0', 'flywire_FAFB_v783', 'banc_v626',
                         'banc_v888',
-                        'hemibrain:v1.2.1', 'manc:v1.0', 'manc:v1.2.1']
+                        'hemibrain:v1.2.1', 'manc:v1.0', 'manc:v1.2.1',
+                        'fanc_v1816']
         if datasets:
             # Column labels keep the REQUESTED (release-specific) names;
             # value lookups resolve through each dataset's mapping-key
@@ -7596,7 +7651,29 @@ class CrossDatasetTypeMapper:
         
         # Get male-cns mapping
         mapped = self.get_mapped_type(type_name, source_dataset, 'male-cns:v1.0')
-        return mapped if mapped else type_name
+        if mapped:
+            return mapped
+        # FANC canonicalizes into male-cns via its licensed MANC hub bridge
+        # (FANC type --same-name--> MANC type --mancType--> male-cns type).
+        # Because same-name identities are walk-derived rather than stored in
+        # ``_type_mappings``, fall through to the curated decision for unique
+        # FANC -> male-cns bridges so partner standardization aligns FANC with
+        # MANC / male-cns / BANC.
+        if self._get_type_mapping_key(source_dataset) == 'fanc_v1816':
+            base_name, hemi_suffix = self._split_hemi_suffix(type_name)
+            try:
+                decision = self.get_mapping_decision(
+                    base_name, source_dataset, 'male-cns:v1.0',
+                    include_bridges=True,
+                )
+            except Exception:
+                decision = None
+            if (decision
+                    and decision.get('status') in ('mapped', 'bridged')
+                    and len(decision.get('target_types') or ()) == 1):
+                target = decision['target_types'][0]
+                return f"{target}{hemi_suffix}" if hemi_suffix else target
+        return type_name
 
     def forward_declared_canonicals(self, dataset: str, raw_name: str) -> set:
         """Canonical (male-cns) names whose FORWARD cell declares
@@ -7731,6 +7808,8 @@ class CrossDatasetTypeMapper:
                 source_ds = 'hemibrain:v1.2.1'
             elif prefix_upper in ['MANC']:
                 source_ds = 'manc:v1.0'
+            elif prefix_upper in ['FANC']:
+                source_ds = 'fanc_v1816'
             
             if source_ds is None:
                 merge_map[prefixed] = base_type

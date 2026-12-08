@@ -452,6 +452,7 @@ DATASETS = [
     "flywire_FAFB_v783",
     "banc_v888",
     "banc_v626",
+    "fanc_v1816",
 ]
 
 # NeuPrint server datasets (can be fetched dynamically via /api/dbmeta/datasets)
@@ -480,6 +481,13 @@ FLYWIRE_DATASETS = [
 BANC_DATASETS = [
     "banc_v888",
     "banc_v626",
+]
+
+# Standalone FANC public-release datasets (female adult ventral nerve cord).
+# FANC preparation uses the public release bucket (CAVE snapshot v1816) and
+# never requires a FlyWire/Codex or CAVE token.
+FANC_DATASETS = [
+    "fanc_v1816",
 ]
 
 # Default parameter values

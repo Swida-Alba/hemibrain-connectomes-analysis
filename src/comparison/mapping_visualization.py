@@ -1510,6 +1510,7 @@ _LINKER_LEGEND_DESC = {
     "malecns_cell_type": "BANC curated MCNS label (mct)",
     "hemibrain_cell_type": "BANC curated hemibrain label",
     "manc_cell_type": "BANC curated MANC label",
+    "fanc_cell_type": "BANC curated FANC label",
     "banc_release_crosswalk": "BANC root_626 ↔ root_888 relation",
     "release_alias": "explicit MCNS release-name alias",
     "additional_type(s)": "FAFB additional-name cells (aT)",

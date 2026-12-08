@@ -151,7 +151,7 @@ with migration guidance).
 - Validate dataset spelling against the configured dataset list before an API
   call. NeuPrint names include versions (`hemibrain:v1.2.1`, `male-cns:v0.9`);
   FAFB uses `flywire_FAFB_v783`; standalone BANC uses `banc_v888` or
-  `banc_v626`.
+  `banc_v626`; standalone FANC uses `fanc_v1816`.
 - Keep `use_cache=True` for repeat work. Use `cache_only=True` only after checking
   cache coverage.
 - Prefer CSV for large intermediate tables; use Excel only when the user needs

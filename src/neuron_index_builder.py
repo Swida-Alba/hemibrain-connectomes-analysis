@@ -543,7 +543,7 @@ def dataset_identifier_from_folder(folder: str) -> str:
     if not name:
         return ""
     normalized = name.casefold()
-    if normalized.startswith(("flywire_", "banc_")):
+    if normalized.startswith(("flywire_", "banc_", "fanc_")):
         return name
     match = _VERSIONED_DATASET_FOLDER_RE.match(name)
     if match is None:

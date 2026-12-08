@@ -14,11 +14,33 @@ Use the exact identifiers below. Version suffixes are significant.
 | `flywire_FAFB_v783` | FlyWire local files (+ Codex lazy fetch) | requires converted local files; `flywire_codex` token enables Settings downloads and lazy per-neuron skeleton fetch (cached into the `codex_skeleton_cache.zip` overlay); CAVE token is an advanced config-file-only fallback |
 | `banc_v888` | Public BANC bucket (auto-prepared) | no token; neuron metadata + connections auto-download on first use; manual Codex files remain an offline fallback |
 | `banc_v626` | Public BANC bucket (auto-prepared) | legacy BANC release; same public-bucket preparation |
+| `fanc_v1816` | Public FANC bucket (auto-prepared, ~1.1 GB once) | no token; unthresholded connections + 42 neuropils; **community draft** (8,340 of 22,007 neurons proofread); connectivity/pathfinding/comparison/type mapping only — no neuron skeletons |
 
 Validate local FAFB file layout with the repository's integration guides
 before running a large query; standalone BANC validity is checked by
-`BANC_file_converter.ensure_banc_data` (bucket preparation or local files).
+`BANC_file_converter.ensure_banc_data` and FANC by
+`FANC_file_converter.ensure_fanc_data` (bucket preparation or local files).
 Do not substitute a similarly named dataset silently.
+
+### FANC (`fanc_v1816`) — what to expect
+
+- Pass the dataset to the constructor:
+  `FindNeuronConnection(dataset="fanc_v1816", ...)`. First use downloads
+  the public CAVE snapshot (no token) and derives the tables and caches.
+- The connection table is unthresholded, so `min_synapse_num=1` is honoured
+  (BANC's product has a floor of 3; FANC has none).
+- Neuron `type` is the community identity label (MANC's systematic
+  nomenclature); only 4,134 of 22,007 neurons carry one, the rest are
+  `Unknown` — query by bodyId for those. Useful extra columns:
+  `super_class` (`descending`, `ascending`, `motor`, `sensory`,
+  `ventral_nerve_cord_intrinsic`, `glia`), `hemilineage`, `proofread`,
+  `fanc_identity_tags`.
+- Every run carries a `[FANC draft reconstruction]` note: 16.7% of synapses
+  connect two annotated neurons and paths traverse annotated neurons only.
+  Report that scope with the result.
+- Neuropil names use `_L` / `_R` suffixes (`IntTct_L`); `unassigned` is not
+  a neuropil. The release publishes neuron meshes, not SWC skeletons, so
+  3D neuron rendering and morphology workflows are refused with a reason.
 
 ### Exact local input layout
 

@@ -33,7 +33,7 @@ from ..components.output_panel import OutputPanel
 from ..components.skeleton_visualization_settings import skeleton_visualization_settings
 from ..runner import ScriptRunner
 from ..type_suggestions import dataset_suggestions, datasets_suggestions
-from ..dataset_service import is_banc_dataset
+from ..dataset_service import is_banc_dataset, is_fanc_dataset
 
 # (path, mtime_ns) -> ["All ROIs", <sorted unique ROI names>]. The tab build
 # and every dataset switch call refresh_roi_options; a full read of the
@@ -96,6 +96,9 @@ def _cross_allowed_datasets():
     allowed = []
     for name in names:
         low = str(name).lower()
+        if "fanc" in low:
+            # Public FANC release publishes neuron meshes, not SWC skeletons.
+            continue
         if "male-cns" in low or "malecns" in low:
             if "v0.9" in low or "optic" in low:
                 continue
@@ -238,6 +241,7 @@ def create_morphology_tab():
                 section_header("Dataset", "storage")
                 dataset = dataset_selector(
                     disable_banc=True,
+                    disable_fanc=True,
                     hint="Dataset to search for similar neurons in.",
                     group_recommended=True,
                 )
@@ -246,6 +250,12 @@ def create_morphology_tab():
                     "⚠️ BANC morphological similarity is deferred: public "
                     "L2/full skeletons still need vector-quality validation. "
                     "3D skeleton visualization for BANC is available."
+                ).classes("text-caption text-amber-8").set_visibility(False)
+                morph_fanc_warning = ui.label(
+                    "⚠️ FANC neuron morphology is not available yet: the "
+                    "public FANC release publishes neuron meshes, not SWC "
+                    "skeletons. Connectivity, pathfinding, and type mapping "
+                    "are available."
                 ).classes("text-caption text-amber-8").set_visibility(False)
                 morph_best_dataset_warning = ui.label(
                     "⚠️ Morphological similarity works best with the "
@@ -384,6 +394,7 @@ def create_morphology_tab():
                     label="Datasets to compare",
                     default=["male-cns:v1.0"],
                     group_recommended=True,
+                    disable_fanc=True,
                     hint="One dataset runs the intra-dataset N×N comparison. "
                          "Two or more run EVERY selected volume's intra "
                          "comparison AND the cross-dataset comparison, in one "
@@ -394,6 +405,11 @@ def create_morphology_tab():
                          "supported.",
                 )
                 comparison_output_dir = dir_input(scope="morphology_comparison")
+                comparison_fanc_warning = ui.label(
+                    "⛔ FANC neuron morphology is not available yet: the "
+                    "public FANC release publishes neuron meshes, not SWC "
+                    "skeletons."
+                ).classes("text-caption text-red-8").set_visibility(False)
                 comparison_banc_warning = ui.label(
                     "⚠️ BANC morphology comparison runs on the public "
                     "L2/full skeleton products: vector quality is still "
@@ -708,6 +724,7 @@ def create_morphology_tab():
 
         def on_dataset_change(_e=None):
             morph_dataset_warning.set_visibility(is_banc_dataset(dataset.value))
+            morph_fanc_warning.set_visibility(is_fanc_dataset(dataset.value))
             morph_best_dataset_warning.set_visibility(
                 str(dataset.value or "").strip().lower() != "male-cns:v1.0"
             )
@@ -728,8 +745,10 @@ def create_morphology_tab():
             if cross_reference.value not in options:
                 cross_reference.value = options[0]
             has_banc = any(is_banc_dataset(d) for d in selected)
+            has_fanc = any(is_fanc_dataset(d) for d in selected)
             comparison_banc_warning.set_visibility(intra and has_banc)
             cross_banc_warning.set_visibility((not intra) and has_banc)
+            comparison_fanc_warning.set_visibility(has_fanc)
             rejected = ([] if intra else
                         [d for d in selected
                          if d not in _cross_allowed_datasets()])
@@ -777,6 +796,14 @@ def create_morphology_tab():
         return list(files.values())
 
     async def run_find_similar():
+        if is_fanc_dataset(dataset.value):
+            morph_fanc_warning.set_visibility(True)
+            ui.notify(
+                "FANC neuron morphology is not available yet: the public "
+                "release publishes neuron meshes, not SWC skeletons.",
+                type="warning",
+            )
+            return
         if is_banc_dataset(dataset.value):
             morph_dataset_warning.set_visibility(True)
             ui.notify(
@@ -893,6 +920,15 @@ def create_morphology_tab():
         if not query and not query_optional:
             ui.notify("Please enter at least one neuron, type, or pattern",
                       type="warning")
+            return
+
+        if any(is_fanc_dataset(d) for d in selected):
+            comparison_fanc_warning.set_visibility(True)
+            ui.notify(
+                "FANC neuron morphology is not available yet: the public "
+                "release publishes neuron meshes, not SWC skeletons.",
+                type="warning",
+            )
             return
 
         if cross:

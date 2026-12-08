@@ -63,7 +63,15 @@ LogFn = Optional[Callable[[str], None]]
 
 def _dataset_folder(dataset: str) -> str:
     """Map a dataset name to its folder (hemibrain:v1.2.1 -> hemibrain_v1_2_1)."""
-    return dataset.replace(":", "_").replace(".", "_")
+    try:
+        from .utils.naming_utils import canonical_dataset_name
+    except ImportError:  # pragma: no cover - direct module import
+        try:
+            from utils.naming_utils import canonical_dataset_name
+        except ImportError:
+            canonical_dataset_name = None
+    canonical = canonical_dataset_name(dataset) if canonical_dataset_name else dataset
+    return str(canonical).replace(":", "_").replace(".", "_")
 
 
 def _project_root(project_root: Optional[str] = None) -> Path:
@@ -142,15 +150,28 @@ def validate_primary_rois(rois: Sequence[str], dataset: str,
 
     root = _project_root(project_root)
     rc_path = roi_count_table_path(dataset, str(root))
-    nd_path = root / "datasets" / _dataset_folder(dataset) / \
-        f"{_dataset_folder(dataset)}_allneurons_neuron_df.csv"
+    folder = _dataset_folder(dataset)
+    nd_csv = root / "datasets" / folder / f"{folder}_allneurons_neuron_df.csv"
+    nd_pq = root / "datasets" / folder / f"{folder}_allneurons_neuron_df.parquet"
+    nd_path = nd_pq if nd_pq.exists() else nd_csv
     if not rc_path.exists() or not nd_path.exists():
         return False
     try:
         rc = read_roi_count_columns(rc_path, ("bodyId", "roi", "pre"))
-        rc = rc.filter(pl.col("roi").is_in(list(rois)))
+        rc = (
+            rc.filter(pl.col("roi").is_in(list(rois)))
+            .with_columns(pl.col("bodyId").cast(pl.Int64, strict=False))
+            .drop_nulls(subset=["bodyId"])
+        )
         sums = rc.group_by("bodyId").agg(pl.col("pre").sum().alias("sum_pre"))
-        nd = pl.read_csv(nd_path, columns=["bodyId", "pre"])
+        if nd_path.suffix == ".parquet":
+            nd = pl.read_parquet(nd_path, columns=["bodyId", "pre"])
+        else:
+            nd = pl.read_csv(nd_path, columns=["bodyId", "pre"])
+        nd = (
+            nd.with_columns(pl.col("bodyId").cast(pl.Int64, strict=False))
+            .drop_nulls(subset=["bodyId"])
+        )
         joined = nd.join(sums, on="bodyId", how="left").fill_null(0)
         if joined.height == 0:
             return False
@@ -220,11 +241,20 @@ def backfill_dataset_metadata(dataset: str,
 
 
 def _flip_roi(name: str) -> str:
-    """Mirror an ROI name across the midline (L <-> R; midline ROIs fixed)."""
+    """Mirror an ROI name across the midline (L <-> R; midline ROIs fixed).
+
+    Both side spellings DROCAT meets are mirrored: the neuPrint style
+    ``AL(L)`` / ``AL(R)`` and the underscore style of the Lee-lab public
+    releases (``IntTct_L`` / ``IntTct_R``).
+    """
     if name.endswith("(L)"):
         return name[:-3] + "(R)"
     if name.endswith("(R)"):
         return name[:-3] + "(L)"
+    if name.endswith("_L"):
+        return name[:-2] + "_R"
+    if name.endswith("_R"):
+        return name[:-2] + "_L"
     return name
 
 
@@ -311,8 +341,13 @@ class RoiProfileStore:
             return False
 
     def _resolve_primary_rois(self) -> List[str]:
+        try:
+            from .flywire_ids import is_local_connectome_dataset
+        except ImportError:  # pragma: no cover - direct module import
+            from flywire_ids import is_local_connectome_dataset
+        local_release = is_local_connectome_dataset(self.dataset)
         rois = load_primary_rois(self.dataset, str(self.root), log=self._log)
-        if rois is None:
+        if rois is None and not local_release:
             self._log("ROI screening: no local metadata sidecar; fetching it "
                       "once (dataset preparation backfill).")
             meta = backfill_dataset_metadata(self.dataset, str(self.root),
@@ -328,16 +363,18 @@ class RoiProfileStore:
             )
         if not validate_primary_rois(rois, self.dataset, str(self.root),
                                      log=self._log):
-            # A sidecar written without a server client falls back to every
-            # ROI label (hierarchical, double-counting). Refetching the real
-            # primary list fixes it; give up cleanly when offline.
-            self._log("ROI screening: local ROI list failed the partition "
-                      "check; refetching metadata once.")
-            meta = backfill_dataset_metadata(self.dataset, str(self.root),
-                                             log=self._log)
-            if meta is not None:
-                rois = load_primary_rois(self.dataset, str(self.root)) or rois
-            if not validate_primary_rois(rois, self.dataset, str(self.root)):
+            if not local_release:
+                # A sidecar written without a server client falls back to every
+                # ROI label (hierarchical, double-counting). Refetching the real
+                # primary list fixes it; give up cleanly when offline.
+                self._log("ROI screening: local ROI list failed the partition "
+                          "check; refetching metadata once.")
+                meta = backfill_dataset_metadata(self.dataset, str(self.root),
+                                                 log=self._log)
+                if meta is not None:
+                    rois = load_primary_rois(self.dataset, str(self.root)) or rois
+            if local_release or not validate_primary_rois(
+                    rois, self.dataset, str(self.root)):
                 raise RoiScreeningUnavailable(
                     f"The primary ROI list of {self.dataset} is not a disjoint "
                     "partition (hierarchical labels double-count synapses). "
@@ -353,9 +390,22 @@ class RoiProfileStore:
         table = roi_count_table_path(self.dataset, str(self.root))
         if not table.exists():
             try:
-                from .flywire_ids import is_local_connectome_dataset
+                from .flywire_ids import (
+                    is_fanc_dataset,
+                    is_local_connectome_dataset,
+                )
             except ImportError:  # pragma: no cover - direct module import
-                from flywire_ids import is_local_connectome_dataset
+                from flywire_ids import (
+                    is_fanc_dataset,
+                    is_local_connectome_dataset,
+                )
+            if is_fanc_dataset(self.dataset):
+                raise RoiScreeningUnavailable(
+                    f"No ROI-count table for {self.dataset} (expected {table}). "
+                    "Re-prepare FANC tables via Settings -> FANC Dataset "
+                    "Downloads or `python src/FANC_file_converter.py`, or use "
+                    "Candidate Source 'profile'/'cache'."
+                )
             if is_local_connectome_dataset(self.dataset):
                 # FAFB/BANC local releases have no per-ROI synapse count table at
                 # all (the ROI screen is NeuPrint-only); "pull/prepare" can
@@ -375,6 +425,10 @@ class RoiProfileStore:
         rois = self._resolve_primary_rois()
 
         rc = read_roi_count_columns(table, ("bodyId", "roi", "pre", "post"))
+        rc = (
+            rc.with_columns(pl.col("bodyId").cast(pl.Int64, strict=False))
+            .drop_nulls(subset=["bodyId"])
+        )
         present = set(rc["roi"].unique().to_list())
         kept = [r for r in rois if r in present]
         dropped = len(rois) - len(kept)
@@ -388,9 +442,8 @@ class RoiProfileStore:
 
         body_ids = np.sort(rc["bodyId"].unique().to_numpy()).astype(np.int64)
         row_of = pl.DataFrame({"bodyId": body_ids}).with_row_index("row")
-        rc = (rc.join(row_of, on="bodyId")
-                .filter(pl.col("roi").is_in(kept))
-                .with_columns(pl.col("bodyId").cast(pl.Int64)))
+        rc = (rc.filter(pl.col("roi").is_in(kept))
+                .join(row_of, on="bodyId"))
         col_of = {r: k for k, r in enumerate(kept)}
         cols = rc["roi"].replace_strict(col_of).to_numpy().astype(np.int64)
         rows = rc["row"].to_numpy().astype(np.int64)

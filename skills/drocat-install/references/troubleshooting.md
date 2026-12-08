@@ -111,10 +111,10 @@ symptoms.
 - 3D PNG/video exports use Chrome + WebDriver (Kaleido fallback). Install Chrome
   if exports fail.
 - Neuron indexes are persistent "system files" under `neuron_indexes/` (not
-  `cache/`): `male-cns:v1.0`, `flywire_FAFB_v783`, and `banc_v888` ship
-  committed seed indexes; other datasets get their index on first pull. Clearing
-  `cache/` never removes them. Refresh the bundled seeds with
-  `python src/build_seed_indexes.py`.
+  `cache/`): `male-cns:v1.0`, `flywire_FAFB_v783`, `banc_v888`, and
+  `fanc_v1816` ship committed seed indexes; other datasets get their index on
+  first pull. Clearing `cache/` never removes them. Refresh the bundled seeds
+  with `python src/build_seed_indexes.py`.
 
 ## Verification recap
 

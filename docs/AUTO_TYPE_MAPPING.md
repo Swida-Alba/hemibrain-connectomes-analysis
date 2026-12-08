@@ -139,8 +139,10 @@ primaries (see the cross-reference rule below).
 
 `fafb_alignment_cell_type` is licensed only as the fallback label lane
 described above — it never overrides a curated label and never fills a
-curated conflict. `fanc_cell_type` is intentionally unlicensed
-until a FANC namespace and evidence policy are added.
+curated conflict. `fanc_cell_type` joined the curated label columns on
+2026-12-08, when the FANC namespace was added (see "FANC namespace"
+below); it follows the same vote, `auto:` and conflict rules as the four
+original columns.
 
 `Alternative Cell Type(s)` remains an intra-BANC annotation column in the
 source map — never a substitute for the curated per-dataset label columns;
@@ -1100,10 +1102,51 @@ Type mappings are available for:
 - `banc_v888`
 - `hemibrain:v1.2.1`
 - `manc:v1.0` / `manc:v1.2.1`
+- `fanc_v1816` (release-local namespace; same-name identity with MANC,
+  the BANC `fanc_cell_type` lane, and the licensed MANC connector to
+  male-cns)
+
+### FANC namespace (`fanc_v1816`)
+
+Added 2026-12-08 (FANC integration plan §D8). FANC — the female adult
+nerve cord — is a standalone public-bucket release, and a **release-local
+namespace** like MANC or hemibrain: its type universe is the `type` column
+of its own neuron table (identity labels; 18.8% of its 22,007 neurons carry
+one). Its labels use MANC's systematic nomenclature, which is what makes
+the namespace useful across datasets. Three evidence lanes are licensed:
+
+1. **Same-name identity with MANC** — the universal `type` identity. It is
+   bridge-DERIVED evidence: the decision API reports it with status
+   `bridged`, never as a curated `mapped` type.
+2. **BANC → FANC through `fanc_cell_type`** — a curated label column on the
+   BANC rows (`BRIDGE_SOURCE_MAP`: `("banc_v626" | "banc_v888",
+   "fanc_cell_type") → {"fanc_v1816"}`), direct evidence only. `auto:`
+   cells must name a known FANC type. `fanc_match` and
+   `fanc_nblast_match` stay unread, like every other match column.
+3. **FANC ↔ male-cns through the MANC connector** — `ROUTE_MIDS` licenses
+   the certified MANC releases (`manc:v1.0`, `manc:v1.2.1`) as the
+   intermediate, and `crosswalk_route_licensed` / `bridge_is_valid` honor
+   `ROUTE_MIDS` so `FANC type → (same-name) → MANC type → (mancType) →
+   male-cns type` resolves directly in **curated scope** as well as
+   full-map scope (aligning FANC partner canonicalization with MANC,
+   male-cns, and BANC).
+
+FANC is never a connector between unrelated endpoint pairs in the curated
+scope (the bridge-rules invariant covers it). In the full-map scope every
+known namespace is a candidate connector, FANC included: a male-cns type
+that reaches FANC through two connectors (the MANC crosswalk and the BANC
+label lane) is reported as fail-closed `valid_split_evidence` with both
+provenances — no target is silently selected.
+
+`get_mapped_type` is the compatibility single-target API and reads only
+curated tables, so it answers for lane 2 but not for the same-name
+identity (true of every non-FAFB/BANC pair). Use `get_mapping_decision` /
+`resolve_valid_targets`.
 
 ### Output Files
 
 When running `ComparisonAnalyzer.export_results()` with `auto_type_mapping=True`, two files are generated:
+
 
 1. **auto_type_mapping.csv**: Type mappings for neurons in results only
    ```csv

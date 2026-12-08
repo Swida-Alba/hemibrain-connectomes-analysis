@@ -6118,11 +6118,30 @@ class ComparisonAnalyzer:
 
         if roi_df is not None:
             try:
-                # Get ROI columns (usually all except bodyId)
-                roi_cols = [c for c in roi_df.columns if c not in ['bodyId', 'Unnamed: 0']]
-                rois = roi_cols
-                for col in roi_cols[:20]:  # Limit
-                    roi_counts[col] = int((roi_df[col] > 0).sum())
+                if 'roi' in roi_df.columns and 'bodyId' in roi_df.columns:
+                    # Long form — one row per (neuron, ROI) with ``pre`` /
+                    # ``post`` counts: the layout ``statvis.pull_dataset``
+                    # writes for NeuPrint datasets and the FANC converter
+                    # writes for its neuropils.  (Older local releases
+                    # either ship no ROI table or a wide one.)
+                    present = roi_df['roi'].astype(str).str.strip().ne('')
+                    if {'pre', 'post'} <= set(roi_df.columns):
+                        pre_v = pd.to_numeric(
+                            roi_df['pre'], errors='coerce').fillna(0)
+                        post_v = pd.to_numeric(
+                            roi_df['post'], errors='coerce').fillna(0)
+                        present = present & (pre_v.gt(0) | post_v.gt(0))
+                    roi_counts = (
+                        roi_df.loc[present]
+                        .groupby(roi_df.loc[present, 'roi'].astype(str))['bodyId']
+                        .nunique().astype(int).to_dict())
+                else:
+                    # Wide form (older tables): one column per ROI.
+                    roi_cols = [c for c in roi_df.columns
+                                if c not in ['bodyId', 'Unnamed: 0']]
+                    for col in roi_cols[:20]:  # Limit
+                        roi_counts[col] = int((roi_df[col] > 0).sum())
+                rois = list(roi_counts)
             except Exception:
                 pass
         
@@ -6202,6 +6221,9 @@ class ComparisonAnalyzer:
             'fafb': "Full adult female brain. Complete brain coverage with optic lobes.",
             'optic-lobe': "Optic lobe only. Missing: central brain, VNC.",
             'banc': "Full brain and VNC connectome.",
+            'fanc': "Female adult nerve cord (VNC) connectome — community "
+                    "draft, snapshot CAVE v1816 (41% of central neurons "
+                    "proofread).",
         }
         
         dataset_lower = dataset_name.lower()

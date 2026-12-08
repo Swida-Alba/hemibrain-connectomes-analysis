@@ -67,7 +67,7 @@ __all__ = [
 
 #: Default dataset order for alternatives and hover lines.
 DATASET_ORDER = ('male-cns:v1.0', 'flywire_FAFB_v783', 'banc_v888',
-                 'hemibrain:v1.2.1', 'manc:v1.0')
+                 'hemibrain:v1.2.1', 'manc:v1.0', 'fanc_v1816')
 #: Separator inside one dataset's hover value.
 NAME_LIST_SEP = ' | '
 #: Separator between alternatives in a rendered label.
@@ -296,7 +296,9 @@ def _dataset_rank(dataset, mapper) -> int:
         return 3
     if 'manc' in key:
         return 4
-    return 5
+    if 'fanc' in key:
+        return 5
+    return 6
 
 
 def _ordered_datasets(datasets, mapper) -> List[str]:
