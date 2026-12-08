@@ -9,7 +9,7 @@ that the maps are read off that record and reach the page, and that nothing
 changes when no dataset is asked for.
 
 Run:
-    conda run -n drocat-4.5.0 python -m pytest \\
+    conda run -n drocat-4.5.1 python -m pytest \\
         tests/core/test_conserved_network_cell_style.py -q
 """
 import sys

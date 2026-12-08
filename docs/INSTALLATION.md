@@ -1,8 +1,8 @@
 # Installation Guide
 
-DROCAT v4.5.0 needs Python 3.10-3.11 and a conda environment. The one-click
+DROCAT v4.5.1 needs Python 3.10-3.11 and a conda environment. The one-click
 installers handle everything: conda discovery (installing Miniconda if
-missing), a fresh `drocat-4.5.0` environment (Python 3.11), pinned
+missing), a fresh `drocat-4.5.1` environment (Python 3.11), pinned
 dependencies, `pip check`, and a bundled verifier.
 
 ## 1. One-click install (recommended)
@@ -26,10 +26,10 @@ starting the UI.
 
 ## 2. Environment policy
 
-- Preferred env: **`drocat-4.5.0`** (Python 3.11). Re-running the installer
+- Preferred env: **`drocat-4.5.1`** (Python 3.11). Re-running the installer
   updates it in place.
 - If that name is taken by an env outside Python 3.10–3.11, it is left untouched and a suffix
-  is used: `drocat-4.5.0-2`, `drocat-4.5.0-3`, ... Launchers resolve the same
+  is used: `drocat-4.5.1-2`, `drocat-4.5.1-3`, ... Launchers resolve the same
   way. Legacy `drocat` envs are never modified.
 - **Custom env name (version-specific):** put the env name under the matching
   release key in `config.json` (`envs` section) - on a GitHub-pulled copy
@@ -42,7 +42,7 @@ starting the UI.
   ```json
   {
     "tokens": { "neuprint": "", "cave": "" },
-    "envs": { "4.5.0": "my-custom-env" }
+    "envs": { "4.5.1": "my-custom-env" }
   }
   ```
 
@@ -50,11 +50,11 @@ starting the UI.
   exist it is created; if it exists with a different Python the installers
   abort with a clear error (never silently switching envs or rewriting the
   config).
-- **Auto-fill:** an empty `envs."4.5.0"` entry means "create/use the default
+- **Auto-fill:** an empty `envs."4.5.1"` entry means "create/use the default
   versioned env automatically". When `config_local.json` already exists, the
   installers and launchers write the environment they actually used back into
   it (never `config.json`), so after the first install the fallback entry holds
-  the concrete env name (e.g. `drocat-4.5.0`) and every script resolves it
+  the concrete env name (e.g. `drocat-4.5.1`) and every script resolves it
   directly - while the `config.json` entry stays empty. The writeback inserts
   the `envs` object when the file holds only tokens, and the release entry when
   `envs` already lists other releases. It only edits an existing file: it never
@@ -75,8 +75,8 @@ starting the UI.
 ## 3. Manual install
 
 ```bash
-conda create -n drocat-4.5.0 python=3.11 -y
-conda activate drocat-4.5.0   # or the suffixed env resolved by the launcher
+conda create -n drocat-4.5.1 python=3.11 -y
+conda activate drocat-4.5.1   # or the suffixed env resolved by the launcher
 export PYTHONNOUSERSITE=1                      # PowerShell: $env:PYTHONNOUSERSITE="1"
 
 pip install -r requirements.txt -r ui/requirements.txt            # Windows: requirements-windows.txt
@@ -115,7 +115,7 @@ cp config.json config_local.json     # gitignored developer fallback
     "cave": "your_actual_cave_token"
   },
   "envs": {
-    "4.5.0": ""
+    "4.5.1": ""
   }
 }
 ```
@@ -192,7 +192,7 @@ install the agent already has them (no fetch is required).
 To fetch the release first:
 
 ```bash
-git clone --branch v4.5.0 https://github.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis.git drocat
+git clone --branch v4.5.1 https://github.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis.git drocat
 cd drocat
 ./mac_DROCAT.command
 ```
@@ -211,7 +211,7 @@ repository modules to `PYTHONPATH`:
 
 ```bash
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 \
+  --conda-env drocat-4.5.1 \
   --script scripts/FindPath.py \
   --dry-run
 ```

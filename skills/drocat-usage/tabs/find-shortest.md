@@ -68,7 +68,7 @@ fc.FindShortestPath(forward_only=True)
 
 ```bash
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 \
+  --conda-env drocat-4.5.1 \
   --script archive/scripts_local/agent_FindShortest_<date>.py
 ```
 

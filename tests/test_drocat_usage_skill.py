@@ -158,10 +158,10 @@ def test_readme_exposes_install_prompt_and_local_analysis_skills() -> None:
     # verifying, and launching
     assert "Copy the following prompt to your AI agent" in readme
     assert "let it finish cloning the repo, installing, verifying, and launching DROCAT" in readme
-    assert "Fetch https://raw.githubusercontent.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis/v4.5.0/skills/drocat-install/SKILL.md" in readme
+    assert "Fetch https://raw.githubusercontent.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis/v4.5.1/skills/drocat-install/SKILL.md" in readme
     assert "follow it to finish cloning the repo, installing, verifying, and launching DROCAT" in readme
     assert (
-        "https://raw.githubusercontent.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis/v4.5.0/skills/drocat-install/SKILL.md"
+        "https://raw.githubusercontent.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis/v4.5.1/skills/drocat-install/SKILL.md"
         in readme
     )
     # the analysis skills are checked-in, so no fetch is required for analysis

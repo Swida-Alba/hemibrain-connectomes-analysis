@@ -24,19 +24,19 @@ tokens, an unclear repository path, or an approval that the user must provide.
 
 ### 1. Resolve the repository and version
 
-Pull DROCAT v4.5.0 if it is not already present (works in any agent that can run
+Pull DROCAT v4.5.1 if it is not already present (works in any agent that can run
 shell commands):
 
 ```bash
-git clone --branch v4.5.0 https://github.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis.git drocat
+git clone --branch v4.5.1 https://github.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis.git drocat
 cd drocat
 ```
 
 If a checkout already exists, use the branch instead:
 
 ```bash
-git fetch origin v4.5.0
-git checkout v4.5.0
+git fetch origin v4.5.1
+git checkout v4.5.1
 ```
 
 - If the user already has the repository locally, reuse it (ask if the path is
@@ -67,7 +67,7 @@ steps manually.
   or `windows_DROCAT.bat` (Windows) invokes the same installer when the environment is
   missing or inconsistent, then launches the UI.
 
-The installers are idempotent: an existing `drocat-4.5.0` environment with the
+The installers are idempotent: an existing `drocat-4.5.1` environment with the
 right Python is reused and updated in place. Treat a failed dependency
 installation or a failed `pip check` as an installation failure — do not continue
 with a partially inconsistent environment.
@@ -77,7 +77,7 @@ with a partially inconsistent environment.
 Run the bundled verifier with the environment Python:
 
 ```bash
-conda activate drocat-4.5.0   # or the suffixed env resolved by the launcher
+conda activate drocat-4.5.1   # or the suffixed env resolved by the launcher
 python skills/drocat-install/scripts/verify_install.py --project /path/to/repo
 ```
 
@@ -93,7 +93,7 @@ configured workstation. The verifier needs no network.
 
 - `./mac_DROCAT.command` (macOS/Linux) or `windows_DROCAT.bat` (Windows), or
   `conda activate <resolved-env> && python ui/app.py` (the launcher may create a
-  suffixed `drocat-4.5.0-2`/`-3` env when the default name is occupied).
+  suffixed `drocat-4.5.1-2`/`-3` env when the default name is occupied).
 - Confirm the server responds: `curl -s http://127.0.0.1:8080/` should contain
   `DROCAT`.
 - Override the port with `DROCAT_UI_PORT`, or `DROCAT_UI_SHOW=0` for a headless

@@ -27,7 +27,7 @@ Design decisions these tests pin (see
   is a rendering channel and changes no computed number.
 
 Run:
-    conda run -n drocat-4.5.0 python -m pytest \\
+    conda run -n drocat-4.5.1 python -m pytest \\
         tests/vispath/test_heatmap_cell_style.py -q
 Chrome-free laws still run on a host without it; the DOM laws report SKIPPED.
 """

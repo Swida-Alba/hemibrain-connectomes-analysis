@@ -23,7 +23,7 @@ Design decisions these tests pin:
   shared renderer code and now scales dashes/dots with edge width everywhere.
 
 Run:
-    conda run -n drocat-4.5.0 python -m pytest \\
+    conda run -n drocat-4.5.1 python -m pytest \\
         tests/vispath/test_vispath_edge_line_style.py -q
 """
 import json

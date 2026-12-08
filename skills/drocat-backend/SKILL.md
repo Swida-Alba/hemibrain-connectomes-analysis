@@ -1,6 +1,6 @@
 ---
 name: drocat-backend
-description: Layer-2 backend module usage for DROCAT v4.5.0. Use the backend function blocks and modules directly for more flexible combinations than a single UI tab — composing FindNeuronConnection, MorphologyComparer, comparison (ComparisonParameters/ComparisonAnalyzer, ConnectivityProfileComparer, HomologFinder), NeuronBridgeFinder, FlyLightDownloader, VisualizeSkeleton, VisualizePath, and supporting utilities into custom analyses. Use when a task needs functions from several tabs, a non-tab scientific workflow, or direct control over module-level parameters. For a single tab's exact analysis, use the layer-1 drocat-usage skill; for installation, use drocat-install.
+description: Layer-2 backend module usage for DROCAT v4.5.1. Use the backend function blocks and modules directly for more flexible combinations than a single UI tab — composing FindNeuronConnection, MorphologyComparer, comparison (ComparisonParameters/ComparisonAnalyzer, ConnectivityProfileComparer, HomologFinder), NeuronBridgeFinder, FlyLightDownloader, VisualizeSkeleton, VisualizePath, and supporting utilities into custom analyses. Use when a task needs functions from several tabs, a non-tab scientific workflow, or direct control over module-level parameters. For a single tab's exact analysis, use the layer-1 drocat-usage skill; for installation, use drocat-install.
 ---
 
 # DROCAT Backend Modules — Layer 2
@@ -26,9 +26,9 @@ approval; otherwise continue until the task is complete.
 
 ## Shared runtime
 
-1. Confirm the repository root and branch (`v4.5.0`). Do not clone a second copy
+1. Confirm the repository root and branch (`v4.5.1`). Do not clone a second copy
    over an existing project.
-2. Use Python 3.11 in `drocat-4.5.0`; prefer `conda run -n drocat-4.5.0 ...` and
+2. Use Python 3.11 in `drocat-4.5.1`; prefer `conda run -n drocat-4.5.1 ...` and
    set `PYTHONNOUSERSITE=1`.
 3. Set `PYTHONPATH` for `src/`, the repo root, and `vispath-subproject/src`. The
    layer-2 launcher resolves the repo root automatically and does this for a
@@ -36,13 +36,13 @@ approval; otherwise continue until the task is complete.
 
    ```bash
    python skills/drocat-backend/scripts/run_module.py \
-     --conda-env drocat-4.5.0 --script archive/scripts_local/agent_Module_<date>.py
+     --conda-env drocat-4.5.1 --script archive/scripts_local/agent_Module_<date>.py
    ```
 
    The layer-1 launcher also works:
-   `python skills/drocat-usage/scripts/run_direct.py --conda-env drocat-4.5.0 --script ...`.
+   `python skills/drocat-usage/scripts/run_direct.py --conda-env drocat-4.5.1 --script ...`.
    For an inline probe, run directly with `PYTHONPATH` set
-   (`PYTHONNOUSERSITE=1 PYTHONPATH=src:vispath-subproject/src:. conda run -n drocat-4.5.0 python -c ...`).
+   (`PYTHONNOUSERSITE=1 PYTHONPATH=src:vispath-subproject/src:. conda run -n drocat-4.5.1 python -c ...`).
 4. Never print or commit tokens/`config.json`. Read credentials through the
    repository token manager. Ask before large downloads or deleting result folders.
 5. Preserve templates; put custom code in a run-specific file under
@@ -68,7 +68,7 @@ approval; otherwise continue until the task is complete.
 Do not guess a backend signature — probe it at import time:
 
 ```bash
-PYTHONNOUSERSITE=1 PYTHONPATH=src:vispath-subproject/src:. conda run -n drocat-4.5.0 python -c \
+PYTHONNOUSERSITE=1 PYTHONPATH=src:vispath-subproject/src:. conda run -n drocat-4.5.1 python -c \
   'import inspect; from coana import FindNeuronConnection as C; print(inspect.signature(C)); print(inspect.signature(C.FindAllPath))'
 ```
 

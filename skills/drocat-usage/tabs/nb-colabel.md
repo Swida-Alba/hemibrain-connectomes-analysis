@@ -42,7 +42,7 @@ result = finder.analyze_colabeling(
 
 ```bash
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 --script archive/scripts_local/agent_Colabel_<date>.py
+  --conda-env drocat-4.5.1 --script archive/scripts_local/agent_Colabel_<date>.py
 ```
 
 ## Output detail (Full / Compact)

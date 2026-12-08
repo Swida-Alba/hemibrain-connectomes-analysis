@@ -23,7 +23,7 @@ main() {
     if [[ -z "$DROCAT_VERSION" ]]; then
         DROCAT_VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$SCRIPT_DIR/pyproject.toml" | head -1)"
     fi
-    DROCAT_VERSION="${DROCAT_VERSION:-4.5.0}"
+    DROCAT_VERSION="${DROCAT_VERSION:-4.5.1}"
     ENV_BASE="drocat-${DROCAT_VERSION}"
     # config.json ships clean on GitHub (committed defaults); the gitignored
     # config_local.json is the per-user override and wins per key.

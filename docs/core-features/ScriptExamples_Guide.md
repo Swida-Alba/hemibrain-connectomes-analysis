@@ -1,9 +1,9 @@
 # Script Examples Guide
 
-Copy-paste examples for the DROCAT backend scripts. Run them from the repository root with the `drocat-4.5.0` conda environment activated:
+Copy-paste examples for the DROCAT backend scripts. Run them from the repository root with the `drocat-4.5.1` conda environment activated:
 
 ```bash
-conda activate drocat-4.5.0
+conda activate drocat-4.5.1
 ```
 
 API tokens are loaded automatically from `config_local.json` / `config.json` (see [docs/INSTALLATION.md](../INSTALLATION.md#4-authentication)). Output is written to `local_data/` by default.
@@ -103,7 +103,7 @@ Key features:
 Ask your AI agent to use the [`drocat-usage`](../../skills/drocat-usage/SKILL.md) skill — it runs the backend scripts directly, keeps their relative paths correct, and inspects generated artifacts. Copy-paste example prompt:
 
 ```text
-Use the DROCAT v4.5.0 direct-analysis skill. Run a cached FindPath analysis
+Use the DROCAT v4.5.1 direct-analysis skill. Run a cached FindPath analysis
 from aMe12 to PPL101 in male-cns:v0.9, with max_interlayer=2, CSV output, and
 save everything under local_data/agent_runs/aMe12_to_PPL101. Inspect the files,
 summarize row counts and warnings, and finish by reporting the validated
@@ -114,7 +114,7 @@ The bundled launcher can also be used directly:
 
 ```bash
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 \
+  --conda-env drocat-4.5.1 \
   --script scripts/FindPath.py \
   --dry-run        # remove --dry-run to execute
 ```

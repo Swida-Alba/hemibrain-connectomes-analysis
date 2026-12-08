@@ -29,7 +29,7 @@ if not defined CONDA_BIN if exist "%USERPROFILE%\miniforge3\Scripts\conda.exe" s
 if not defined CONDA_BIN if exist "%ProgramData%\miniconda3\Scripts\conda.exe" set "CONDA_BIN=%ProgramData%\miniconda3\Scripts\conda.exe"
 if not defined CONDA_BIN if exist "%ProgramData%\anaconda3\Scripts\conda.exe" set "CONDA_BIN=%ProgramData%\anaconda3\Scripts\conda.exe"
 
-set "DROCAT_VERSION=4.5.0"
+set "DROCAT_VERSION=4.5.1"
 for /f "tokens=3" %%v in ('findstr /C:"APP_VERSION = " "%SCRIPT_DIR%ui\config.py"') do set "DROCAT_VERSION=%%v"
 set "DROCAT_VERSION=!DROCAT_VERSION:"=!"
 set "ENV_BASE=drocat-!DROCAT_VERSION!"

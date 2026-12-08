@@ -1,4 +1,4 @@
-# Basic Usage Guide (v4.5.0)
+# Basic Usage Guide (v4.5.1)
 
 This guide demonstrates the core functionality of DROCAT using the **practical example scripts** in the [`scripts/`](../../scripts/FindPath.py) folder. These are the most commonly used workflows.
 
@@ -28,8 +28,8 @@ guidance for targeted script/backend edits.
 
 ```bash
 # Create and activate environment
-conda create -n drocat-4.5.0 python=3.11 -y
-conda activate drocat-4.5.0
+conda create -n drocat-4.5.1 python=3.11 -y
+conda activate drocat-4.5.1
 
 # Install dependencies
 pip install -r requirements.txt

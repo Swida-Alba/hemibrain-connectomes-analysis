@@ -18,7 +18,7 @@ REPO_ROOT = SKILL_ROOT.parents[1]
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Run a DROCAT v4.5.0 script from its own directory so template "
+            "Run a DROCAT v4.5.1 script from its own directory so template "
             "relative output paths resolve consistently."
         )
     )

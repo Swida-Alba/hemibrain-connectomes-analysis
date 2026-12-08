@@ -7,7 +7,7 @@ to learn about a mesh that is present but not shown: the frozen scene box, the
 individual-profile background list, and the legend tree's restore.
 
 Run:
-    conda run -n drocat-4.5.0 python -m pytest \
+    conda run -n drocat-4.5.1 python -m pytest \
         tests/core/test_visualize_skeleton_context_meshes.py -q
 """
 

@@ -1,6 +1,6 @@
 ---
 name: drocat-usage
-description: Layer-1 tab-matched direct analyses for DROCAT v4.5.0. Run, explain, debug, and safely execute the exact backend tools each UI tab drives, without reopening the NiceGUI UI. Use when an agent needs to reproduce a specific UI tab's scientific analysis end-to-end — pathfinding (complete/shortest/network), Connectivity tab (find homolog via connectivity profiles, profile comparison), Morphology tab (find similar via skeleton shape), cross-dataset comparison, NeuronBridge (lines/neurons/co-labeling), FlyLight download, 3D skeleton / path visualization, or dataset & cache management — from a direct Python call using the tab's own parameters.
+description: Layer-1 tab-matched direct analyses for DROCAT v4.5.1. Run, explain, debug, and safely execute the exact backend tools each UI tab drives, without reopening the NiceGUI UI. Use when an agent needs to reproduce a specific UI tab's scientific analysis end-to-end — pathfinding (complete/shortest/network), Connectivity tab (find homolog via connectivity profiles, profile comparison), Morphology tab (find similar via skeleton shape), cross-dataset comparison, NeuronBridge (lines/neurons/co-labeling), FlyLight download, 3D skeleton / path visualization, or dataset & cache management — from a direct Python call using the tab's own parameters.
 ---
 
 # DROCAT Direct Analysis — Layer 1 (Tab-Matched)
@@ -43,11 +43,11 @@ remains, state the exact blocker and the last completed step.
    git status --short
    ```
 
-   Use branch `v4.5.0`. If the checkout is elsewhere, resolve that path first; do
+   Use branch `v4.5.1`. If the checkout is elsewhere, resolve that path first; do
    not clone a second copy over an existing project.
 
-2. Use Python 3.11 in the `drocat-4.5.0` environment. Prefer
-   `conda run -n drocat-4.5.0 ...` for a reproducible non-interactive command;
+2. Use Python 3.11 in the `drocat-4.5.1` environment. Prefer
+   `conda run -n drocat-4.5.1 ...` for a reproducible non-interactive command;
    an already activated environment is also acceptable. Set
    `PYTHONNOUSERSITE=1` so user-site packages cannot shadow the pinned
    environment.
@@ -58,7 +58,7 @@ remains, state the exact blocker and the last completed step.
 
    ```bash
    python skills/drocat-usage/scripts/run_direct.py \
-     --conda-env drocat-4.5.0 \
+     --conda-env drocat-4.5.1 \
      --script scripts/FindPath.py
    ```
 

@@ -56,7 +56,7 @@ results = finder.find_homologs_multi(use_fast=True)
 
 ```bash
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 --script archive/scripts_local/agent_Homologs_<date>.py
+  --conda-env drocat-4.5.1 --script archive/scripts_local/agent_Homologs_<date>.py
 ```
 
 For multiple source queries, the UI loops `source` and gives each query its own

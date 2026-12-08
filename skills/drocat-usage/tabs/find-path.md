@@ -63,7 +63,7 @@ and run through the launcher:
 
 ```bash
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 \
+  --conda-env drocat-4.5.1 \
   --script archive/scripts_local/agent_FindPath_<date>.py
 ```
 
@@ -71,7 +71,7 @@ Or run the template `scripts/FindPath.py` (edit its config block):
 
 ```bash
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 --script scripts/FindPath.py
+  --conda-env drocat-4.5.1 --script scripts/FindPath.py
 ```
 
 ## Outputs

@@ -9,7 +9,7 @@ fallback; live local data always wins.
 
 Run on a data machine (NeuPrint caches / local releases present):
 
-    PYTHONPATH="src:." ~/anaconda3/envs/drocat-4.5.0/bin/python \
+    PYTHONPATH="src:." ~/anaconda3/envs/drocat-4.5.1/bin/python \
         scripts/maintenance/build_roi_catalog.py
 
 ``--check`` regenerates in memory and exits non-zero if the committed file has

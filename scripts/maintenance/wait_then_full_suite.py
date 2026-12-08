@@ -45,7 +45,7 @@ E2E_STAGE = ('e2e', ['tests/e2e'])
 def _project_env_name() -> str:
     # The versioned env name follows ui/config.py's APP_VERSION, so a bump
     # does not silently detach this script from the env it should run in.
-    env = 'drocat-4.5.0'
+    env = 'drocat-4.5.1'
     cfg = Path(__file__).resolve().parents[2] / 'ui' / 'config.py'
     try:
         m = re.search(r'^APP_VERSION\s*=\s*["\']([\d.]+)["\']',

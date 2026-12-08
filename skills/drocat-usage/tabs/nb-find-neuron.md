@@ -38,7 +38,7 @@ result = finder.find_neurons_batch(
 
 ```bash
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 --script archive/scripts_local/agent_Neuron_<date>.py
+  --conda-env drocat-4.5.1 --script archive/scripts_local/agent_Neuron_<date>.py
 ```
 
 ## Output detail (Full / Compact)

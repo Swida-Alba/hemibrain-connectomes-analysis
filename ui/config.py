@@ -1419,7 +1419,7 @@ DEFAULT_SETTING_SPECS = {
 
 # App settings
 APP_TITLE = "DROCAT - Connectome Analysis Toolkit"
-APP_VERSION = "4.5.0"
+APP_VERSION = "4.5.1"
 APP_PORT = 8080
 APP_HOST = "127.0.0.1"
 

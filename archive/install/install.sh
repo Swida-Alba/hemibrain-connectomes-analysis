@@ -22,7 +22,7 @@ fi
 if [[ -z "$DROCAT_VERSION" ]]; then
     DROCAT_VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$PROJECT_ROOT/pyproject.toml" | head -1)"
 fi
-DROCAT_VERSION="${DROCAT_VERSION:-4.5.0}"
+DROCAT_VERSION="${DROCAT_VERSION:-4.5.1}"
 ENV_BASE="drocat-${DROCAT_VERSION}"
 # config.json ships clean on GitHub (committed defaults) and wins per key -
 # it is the file a GitHub-pulled copy edits directly; the gitignored

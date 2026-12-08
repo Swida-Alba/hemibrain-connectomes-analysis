@@ -17,7 +17,7 @@ and the font is re-hugged once to the cell the axis actually drew. The reader's
 "Cell Value Size" stays the upper bound.
 
 Run:
-    conda run -n drocat-4.5.0 python -m pytest \\
+    conda run -n drocat-4.5.1 python -m pytest \\
         tests/vispath/test_heatmap_cell_values.py -q
 """
 import sys

@@ -48,7 +48,7 @@ class TestConfig:
 
     def test_config_app_settings(self):
         from ui.config import APP_TITLE, APP_VERSION, APP_PORT, APP_HOST
-        assert APP_VERSION == "4.5.0"
+        assert APP_VERSION == "4.5.1"
         assert APP_PORT == 8080
 
 
@@ -7538,7 +7538,7 @@ class TestPyproject:
             import tomli as tomllib
         with open(PROJECT_ROOT / "pyproject.toml", "rb") as f:
             data = tomllib.load(f)
-        assert data["project"]["version"] == "4.5.0"
+        assert data["project"]["version"] == "4.5.1"
         assert "ui" in data["project"]["optional-dependencies"]
         assert "coana" in data["tool"]["setuptools"]["py-modules"]
         assert "neuronbridge_client" in data["tool"]["setuptools"]["py-modules"]

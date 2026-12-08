@@ -46,7 +46,7 @@ results = comparer.find_similar()
 ```bash
 # morphology (BANC excluded; one dataset only)
 python skills/drocat-usage/scripts/run_direct.py \
-  --conda-env drocat-4.5.0 --script archive/scripts_local/agent_SimilarMorph_<date>.py
+  --conda-env drocat-4.5.1 --script archive/scripts_local/agent_SimilarMorph_<date>.py
 ```
 
 ## Outputs

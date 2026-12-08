@@ -17,7 +17,7 @@ the pivot write also drifted the radius 2.1651 -> 2.4286 (a 12% unintended
 zoom-out on every press).
 
 Run:
-    conda run -n drocat-4.5.0 python -m pytest \
+    conda run -n drocat-4.5.1 python -m pytest \
         tests/core/test_visualize_skeleton_view_controls.py -q
 """
 

@@ -117,7 +117,7 @@ jobs:
         env:
           HOME: ${{ runner.temp }}/drocat-home
         run: |
-          ENV_PY="$HOME/miniconda3/envs/drocat-4.5.0/bin/python"
+          ENV_PY="$HOME/miniconda3/envs/drocat-4.5.1/bin/python"
           test -x "$ENV_PY" || {
             echo "expected the installer to create $ENV_PY (a system conda was reused?)"
             exit 1

@@ -170,14 +170,14 @@ pip install PyQt5
 DirectoryNotACondaEnvironmentError
 ```
 
-**Cause:** After `conda env remove -n drocat-4.5.0` (cleanup), the environment
-directory (`C:\Users\<user>\anaconda3\envs\drocat-4.5.0`) can remain on disk
+**Cause:** After `conda env remove -n drocat-4.5.1` (cleanup), the environment
+directory (`C:\Users\<user>\anaconda3\envs\drocat-4.5.1`) can remain on disk
 as a stub containing only a `Scripts` folder. A second `conda env remove` then
 fails with `DirectoryNotACondaEnvironmentError`.
 
 **Solution:** Delete the leftover directory manually, then re-create the env:
 ```powershell
-Remove-Item -Recurse -Force "$env:USERPROFILE\anaconda3\envs\drocat-4.5.0"
+Remove-Item -Recurse -Force "$env:USERPROFILE\anaconda3\envs\drocat-4.5.1"
 ```
 
 ---
@@ -374,7 +374,7 @@ AuthError: Invalid token
        "cave": ""
      },
      "envs": {
-       "4.5.0": ""
+       "4.5.1": ""
      }
    }
    ```

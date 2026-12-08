@@ -8,10 +8,10 @@ symptoms.
 
 | Symptom | Root cause | Resolution |
 | --- | --- | --- |
-| "env exists with wrong Python" / env not reused | `drocat-4.5.0` already exists with a different Python. The installers never modify/delete an env with the wrong Python. | Let the installer create the next free name (`drocat-4.5.0-2`, `-3`, …). The launchers resolve the first usable env. Do not manually delete the conflicting env. |
-| Re-run installs but the UI still uses the old env | The launcher prefers `drocat-4.5.0`; an earlier failed run left a stale `-2`/`-3` env on `PATH`. | Confirm the env actually used via `config_local.json` `envs."4.5.0"` after a run; or remove the stale env with user approval. |
-| A custom env name is ignored | The `envs` entry is version-specific (`envs."4.5.0"`), only consulted for the **current** `APP_VERSION`. | Set it for the exact version being installed; an empty entry means "auto-create/use the default". |
-| Environment recreated instead of reused | `drocat-4.5.0` exists but with the wrong Python. | Same as the first row — a `-2`/`-3` env is created on purpose. |
+| "env exists with wrong Python" / env not reused | `drocat-4.5.1` already exists with a different Python. The installers never modify/delete an env with the wrong Python. | Let the installer create the next free name (`drocat-4.5.1-2`, `-3`, …). The launchers resolve the first usable env. Do not manually delete the conflicting env. |
+| Re-run installs but the UI still uses the old env | The launcher prefers `drocat-4.5.1`; an earlier failed run left a stale `-2`/`-3` env on `PATH`. | Confirm the env actually used via `config_local.json` `envs."4.5.1"` after a run; or remove the stale env with user approval. |
+| A custom env name is ignored | The `envs` entry is version-specific (`envs."4.5.1"`), only consulted for the **current** `APP_VERSION`. | Set it for the exact version being installed; an empty entry means "auto-create/use the default". |
+| Environment recreated instead of reused | `drocat-4.5.1` exists but with the wrong Python. | Same as the first row — a `-2`/`-3` env is created on purpose. |
 | "pip check" fails after install | A dependency was upgraded or a user-site package leaked in. | Re-run the installer. Ensure `PYTHONNOUSERSITE=1` is set before pip runs (the installers do this). Never upgrade individual pinned packages. |
 | Versions appear installed but imports fail | Metadata-only wheel from a failed PEP 517 sdist build (e.g. `img2pdf`/`asciitree`), cached as "success". | The installer detects this and retries once after clearing the pip wheel cache. If the retry also fails, it aborts — clear the wheel cache and re-run. |
 | `neuronbridge-python` conflict | The legacy distribution pins Pydantic 2.9, conflicting with NiceGUI. | Do **not** install `neuronbridge-python`. The installer removes it when repairing an older versioned env. |

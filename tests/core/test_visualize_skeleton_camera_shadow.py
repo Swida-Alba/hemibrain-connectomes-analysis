@@ -23,7 +23,7 @@ which is also how the earlier "camera bit-identical across every toggle" check
 passed on a page that still jumped for users.
 
 Run:
-    conda run -n drocat-4.5.0 python -m pytest \
+    conda run -n drocat-4.5.1 python -m pytest \
         tests/core/test_visualize_skeleton_camera_shadow.py -q
 """
 

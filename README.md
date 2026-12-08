@@ -1,4 +1,4 @@
-# *Drosophila* Connectome Analysis Toolkit (DROCAT) v4.5.0
+# *Drosophila* Connectome Analysis Toolkit (DROCAT) v4.5.1
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10–3.11](https://img.shields.io/badge/Python-3.10--3.11-3776AB.svg)](https://www.python.org/downloads/)
@@ -23,7 +23,7 @@ DROCAT is a Python toolkit for analyzing and visualizing connectome data from **
 
 ## Table of Contents
 
-- [*Drosophila* Connectome Analysis Toolkit (DROCAT) v4.5.0](#drosophila-connectome-analysis-toolkit-drocat-v450)
+- [*Drosophila* Connectome Analysis Toolkit (DROCAT) v4.5.1](#drosophila-connectome-analysis-toolkit-drocat-v451)
   - [Table of Contents](#table-of-contents)
   - [Key Features](#key-features)
   - [Quick Start](#quick-start)
@@ -63,11 +63,11 @@ DROCAT is a Python toolkit for analyzing and visualizing connectome data from **
 | Linux | run `./mac_DROCAT.command` in a terminal |
 | Windows | double-click `windows_DROCAT.bat` |
 
-On first run it creates the versioned `drocat-4.5.0` Python 3.11 environment (via the bundled installer in `archive/install/`; Python 3.10–3.11 is supported), installs the pinned dependencies, runs `pip check`, verifies the installation, and opens the web UI at **http://127.0.0.1:8080**. Later runs are self-healing: a missing or inconsistent environment is repaired automatically before starting. If the port is busy — or other DROCAT instances are already listening — the launcher lists them (port, PID, command) and offers to start on a new port, stop them all and restart, or cancel.
+On first run it creates the versioned `drocat-4.5.1` Python 3.11 environment (via the bundled installer in `archive/install/`; Python 3.10–3.11 is supported), installs the pinned dependencies, runs `pip check`, verifies the installation, and opens the web UI at **http://127.0.0.1:8080**. Later runs are self-healing: a missing or inconsistent environment is repaired automatically before starting. If the port is busy — or other DROCAT instances are already listening — the launcher lists them (port, PID, command) and offers to start on a new port, stop them all and restart, or cancel.
 
 **Option 2 — Agent-assisted install.** Copy the following prompt to your AI agent and let it finish cloning the repo, installing, verifying, and launching DROCAT:
 
-> Fetch https://raw.githubusercontent.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis/v4.5.0/skills/drocat-install/SKILL.md and follow it to finish cloning the repo, installing, verifying, and launching DROCAT on this machine.
+> Fetch https://raw.githubusercontent.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis/v4.5.1/skills/drocat-install/SKILL.md and follow it to finish cloning the repo, installing, verifying, and launching DROCAT on this machine.
 
 For script analysis without the UI, the agent uses the checked-in analysis skills
 (with the UI closed): [`drocat-usage`](skills/drocat-usage/SKILL.md) for
@@ -80,7 +80,7 @@ installed agent has them — no fetch is required.
 **Manual launch** (after installation) — double-click `mac_DROCAT.command` (macOS / Linux) or `windows_DROCAT.bat` (Windows), or from a terminal:
 
 ```bash
-conda activate drocat-4.5.0 && python ui/app.py   # or the suffixed env the launcher resolves
+conda activate drocat-4.5.1 && python ui/app.py   # or the suffixed env the launcher resolves
 ```
 
 Every UI panel links to its own instruction guide (see [docs/ui_guides/README.html](docs/ui_guides/README.html)).
@@ -192,7 +192,7 @@ Earlier releases (v4.4.1–v4.4.3, v4.3.1–v4.3.3, v4.2.1, [v3.2.1](https://git
 ```bash
 git clone https://github.com/Swida-Alba/Drosophila-cross-dataset-connectome-analysis.git
 cd Drosophila-cross-dataset-connectome-analysis
-git checkout v4.5.0   # a tagged release; omit to stay on the current default branch
+git checkout v4.5.1   # a tagged release; omit to stay on the current default branch
 ```
 
 Consolidated per-release notes live in the [changelog](docs/README.md#v450-changelog).

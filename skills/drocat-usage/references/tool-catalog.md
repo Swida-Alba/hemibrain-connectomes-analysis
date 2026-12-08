@@ -1,4 +1,4 @@
-# v4.5.0 direct tool catalog
+# v4.5.1 direct tool catalog
 
 Use this file after selecting an operation in `SKILL.md`. The example scripts
 are executable configuration templates; the classes are the stable programmatic

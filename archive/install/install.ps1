@@ -20,7 +20,7 @@ try {
     $env:PIP_NO_CACHE_DIR = "1"
 }
 
-$DrocatVersion = "4.5.0"
+$DrocatVersion = "4.5.1"
 $VersionLine = Select-String -Path "$ProjectRoot\ui\config.py" -Pattern '^APP_VERSION = "([^"]+)"' -ErrorAction SilentlyContinue
 if ($VersionLine) { $DrocatVersion = $VersionLine.Matches[0].Groups[1].Value }
 $EnvBase = "drocat-$DrocatVersion"

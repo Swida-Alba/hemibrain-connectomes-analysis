@@ -76,7 +76,7 @@ edges, edit properties, and export from the generated page.
 
 ```bash
 python -m py_compile scripts/FindPath.py
-PYTHONNOUSERSITE=1 conda run -n drocat-4.5.0 python -c \
+PYTHONNOUSERSITE=1 conda run -n drocat-4.5.1 python -c \
   'import inspect; from coana import FindNeuronConnection as C; print(inspect.signature(C))'
 ```
 

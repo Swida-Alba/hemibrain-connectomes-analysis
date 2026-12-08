@@ -16,7 +16,7 @@ in a browser first. Marked `REQUIRES_CDP`, so a host without Chrome reports SKIP
 rather than a false pass.
 
 Run:
-    conda run -n drocat-4.5.0 python -m pytest \\
+    conda run -n drocat-4.5.1 python -m pytest \\
         tests/vispath/test_heatmap_label_toggle.py -q
 """
 

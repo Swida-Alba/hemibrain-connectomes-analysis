@@ -8,7 +8,7 @@ current Python or through ``conda run``.
 
 Usage:
     python run_module.py --script archive/scripts_local/agent_Module_2026-08-23.py
-    python run_module.py --conda-env drocat-4.5.0 --script my_script.py --dry-run
+    python run_module.py --conda-env drocat-4.5.1 --script my_script.py --dry-run
 """
 
 from __future__ import annotations
