@@ -252,10 +252,10 @@ def create_morphology_tab():
                     "3D skeleton visualization for BANC is available."
                 ).classes("text-caption text-amber-8").set_visibility(False)
                 morph_fanc_warning = ui.label(
-                    "⚠️ FANC neuron morphology is not available yet: the "
-                    "public FANC release publishes neuron meshes, not SWC "
-                    "skeletons. Connectivity, pathfinding, and type mapping "
-                    "are available."
+                    "⚠️ FANC morphological similarity is deferred: wavefront "
+                    "skeletons derived from native public meshes (~75% of "
+                    "proofread neurons) still need vector-quality validation. "
+                    "3D skeleton visualization for FANC is available."
                 ).classes("text-caption text-amber-8").set_visibility(False)
                 morph_best_dataset_warning = ui.label(
                     "⚠️ Morphological similarity works best with the "
@@ -394,7 +394,6 @@ def create_morphology_tab():
                     label="Datasets to compare",
                     default=["male-cns:v1.0"],
                     group_recommended=True,
-                    disable_fanc=True,
                     hint="One dataset runs the intra-dataset N×N comparison. "
                          "Two or more run EVERY selected volume's intra "
                          "comparison AND the cross-dataset comparison, in one "
@@ -406,10 +405,11 @@ def create_morphology_tab():
                 )
                 comparison_output_dir = dir_input(scope="morphology_comparison")
                 comparison_fanc_warning = ui.label(
-                    "⛔ FANC neuron morphology is not available yet: the "
-                    "public FANC release publishes neuron meshes, not SWC "
-                    "skeletons."
-                ).classes("text-caption text-red-8").set_visibility(False)
+                    "⚠️ FANC morphology comparison runs on wavefront "
+                    "skeletons derived from native public meshes (~75% of "
+                    "proofread neurons; vector quality is provisional): "
+                    "spot-check surprising pairs in the 3D scene."
+                ).classes("text-caption text-amber-8").set_visibility(False)
                 comparison_banc_warning = ui.label(
                     "⚠️ BANC morphology comparison runs on the public "
                     "L2/full skeleton products: vector quality is still "
@@ -748,7 +748,7 @@ def create_morphology_tab():
             has_fanc = any(is_fanc_dataset(d) for d in selected)
             comparison_banc_warning.set_visibility(intra and has_banc)
             cross_banc_warning.set_visibility((not intra) and has_banc)
-            comparison_fanc_warning.set_visibility(has_fanc)
+            comparison_fanc_warning.set_visibility(intra and has_fanc)
             rejected = ([] if intra else
                         [d for d in selected
                          if d not in _cross_allowed_datasets()])
@@ -799,8 +799,8 @@ def create_morphology_tab():
         if is_fanc_dataset(dataset.value):
             morph_fanc_warning.set_visibility(True)
             ui.notify(
-                "FANC neuron morphology is not available yet: the public "
-                "release publishes neuron meshes, not SWC skeletons.",
+                "FANC morphological similarity is deferred pending skeleton "
+                "vector-quality validation (3D visualization is available).",
                 type="warning",
             )
             return
@@ -922,15 +922,6 @@ def create_morphology_tab():
                       type="warning")
             return
 
-        if any(is_fanc_dataset(d) for d in selected):
-            comparison_fanc_warning.set_visibility(True)
-            ui.notify(
-                "FANC neuron morphology is not available yet: the public "
-                "release publishes neuron meshes, not SWC skeletons.",
-                type="warning",
-            )
-            return
-
         if cross:
             rejected = [d for d in selected
                         if d not in _cross_allowed_datasets()]
@@ -946,6 +937,14 @@ def create_morphology_tab():
                     type="warning",
                 )
                 return
+        elif is_fanc_dataset(selected[0]):
+            comparison_fanc_warning.set_visibility(True)
+            ui.notify(
+                "FANC morphology comparison: scores are provisional "
+                "(wavefront skeletons from native meshes, ~75% of proofread "
+                "neurons)",
+                type="warning",
+            )
         elif is_banc_dataset(selected[0]):
             # User 2026-09-29: BANC comparison runs — the caveat is a
             # persistent banner and a notification, not a refusal.

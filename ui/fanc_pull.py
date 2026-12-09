@@ -1,17 +1,20 @@
 """Background worker for FANC dataset downloads (public release bucket).
 
 Mirrors :class:`BancPuller` for the standalone FANC (female adult ventral
-nerve cord) public CAVE release (``v1816``). Currently supports only the
-``necessary`` level: downloading the seven bucket parquet products, converting
-the neuron/ROI/merged-connection tables via
-``FANC_file_converter.ensure_fanc_data``, and building the per-neuron
-connection cache + per-neuropil sidecar via
-``FANC_file_converter.build_connection_cache_from_tables`` (~197 MB downloaded,
-~1 GB total on disk). No token is involved anywhere. One pull at a time.
+nerve cord) public CAVE release (``v1816``). Supports two levels:
 
-Per-synapse markers (``LEVEL_SYNAPSES``) are not available yet and are rejected
-explicitly. FANC has no skeletons level because the public bucket publishes
-neuron meshes rather than SWC skeletons.
+- ``necessary``: downloading the seven bucket parquet products, converting
+  the neuron/ROI/merged-connection tables via
+  ``FANC_file_converter.ensure_fanc_data``, and building the per-neuron
+  connection cache + per-neuropil sidecar (~197 MB downloaded, ~1 GB total on
+  disk).
+- ``synapses``: downloading the optional per-synapse parquet (~786 MB,
+  resumable) and deriving the per-pair synapse table for 3D synapse markers
+  via ``fanc_public_data.ensure_synapse_derived_table``.
+
+3D neuron skeletons are derived on demand per neuron from native public
+meshes and cached as ``.swc.zst`` (no bulk skeleton pull level). No token is
+involved anywhere. One pull at a time.
 """
 
 import threading
@@ -21,12 +24,14 @@ from typing import Dict, List, Optional
 
 LEVEL_NECESSARY = "necessary"
 LEVEL_SYNAPSES = "synapses"
-LEVEL_ORDER = (LEVEL_NECESSARY,)
+LEVEL_ORDER = (LEVEL_NECESSARY, LEVEL_SYNAPSES)
 
 FANC_STALL_SECONDS = 30
 # ~197 MB bucket downloads + derived neuron/ROI/merged tables + connection
 # caches (~1 GB total on disk, with working headroom).
 FANC_NECESSARY_BYTES = 1_200_000_000
+# ~786 MB raw per-synapse parquet + derived per-pair synapse table + headroom.
+FANC_SYNAPSES_BYTES = 1_500_000_000
 
 
 def _import_fanc_converter():
@@ -112,15 +117,11 @@ class FancPuller:
         if not requested:
             raise ValueError("Select at least one FANC download level.")
         for level in requested:
-            if level == LEVEL_SYNAPSES:
-                raise ValueError(
-                    "FANC per-synapse downloads ('synapses') are not available "
-                    "yet."
-                )
             if level == "skeletons":
                 raise ValueError(
-                    "FANC neuron skeletons are not available: the public "
-                    "release publishes neuron meshes, not SWC skeletons."
+                    "FANC has no bulk skeletons download level: 3D skeletons "
+                    "are derived on demand per neuron from native public "
+                    "meshes and cached locally as .swc.zst."
                 )
             if level not in LEVEL_ORDER:
                 raise ValueError(
@@ -269,6 +270,34 @@ class FancPuller:
                     self._progress(2, 2, "FANC tables and caches ready.")
                     completed.append(LEVEL_NECESSARY)
 
+            if LEVEL_SYNAPSES in levels and not self._cancel_event.is_set():
+                if public_data is None:
+                    raise RuntimeError(
+                        "fanc_public_data is required to download FANC synapses"
+                    )
+                self._phase(
+                    "synapses",
+                    "Downloading & deriving FANC per-synapse table (~786 MB)...",
+                )
+                ok = public_data.ensure_synapse_derived_table(
+                    dataset,
+                    dataset_dir,
+                    project_root=root,
+                    progress_callback=lambda pos, total, info=None: (
+                        self._progress(
+                            pos,
+                            total,
+                            info or "Preparing FANC synapse table (~786 MB)...",
+                        )
+                    ),
+                )
+                if not ok:
+                    raise RuntimeError(
+                        f"FANC synapse table preparation did not complete for {dataset}"
+                    )
+                if not self._cancel_event.is_set():
+                    completed.append(LEVEL_SYNAPSES)
+
             cancelled = self._cancel_event.is_set()
             self._finish(
                 cancelled=cancelled,
@@ -331,6 +360,24 @@ def fanc_level_status(dataset: str, project_root=None) -> Dict[str, dict]:
             "· tables download automatically on first use "
             "(~197 MB download, ~1 GB on disk)"
         )
+    derived_syn = dataset_dir / f"{folder}_synapse_table.parquet"
+    raw_syn = (
+        dataset_dir
+        / "downloads"
+        / "synapses_nov2022_human_readable_id_size_prerootid_postrootid_prex_prey_prez_neuropil.parquet"
+    )
+    syn_complete = derived_syn.exists()
+    if syn_complete:
+        syn_detail = "✓ per-pair synapse table local (3D synapse markers ready)"
+    elif raw_syn.exists():
+        syn_detail = (
+            "· raw per-synapse parquet present locally "
+            "(derives per-pair table on download/first 3D synapse plot)"
+        )
+    else:
+        syn_detail = (
+            "· optional (~786 MB download, pre-site 3D synapse markers only)"
+        )
     return {
         LEVEL_NECESSARY: {
             "complete": tables_ready,
@@ -338,9 +385,9 @@ def fanc_level_status(dataset: str, project_root=None) -> Dict[str, dict]:
             "detail": detail,
         },
         LEVEL_SYNAPSES: {
-            "complete": False,
-            "available": False,
-            "detail": "· per-synapse table not available yet for FANC",
+            "complete": syn_complete,
+            "available": True,
+            "detail": syn_detail,
         },
     }
 

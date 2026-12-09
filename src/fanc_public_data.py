@@ -33,15 +33,27 @@ except ImportError:
 if ensure_utf8_stdio is not None:
     ensure_utf8_stdio()
 
+import gzip
+import io
+import json
 import os
 import re
+import struct
+from collections import deque
 from pathlib import Path
 from typing import Iterable, Optional
+
+try:
+    from . import skeleton_provenance as _provenance
+except ImportError:  # pragma: no cover - src laid bare on sys.path
+    import skeleton_provenance as _provenance
 
 try:
     from .banc_public_data import (
         _project_root,
         _quarantine_product,
+        build_synapse_table,
+        compact_synapse_table as _banc_compact_synapse_table,
         fetch_range_to_file,
         http_get,
     )
@@ -49,6 +61,8 @@ except ImportError:  # pragma: no cover - src laid bare on sys.path
     from banc_public_data import (
         _project_root,
         _quarantine_product,
+        build_synapse_table,
+        compact_synapse_table as _banc_compact_synapse_table,
         fetch_range_to_file,
         http_get,
     )
@@ -56,11 +70,13 @@ except ImportError:  # pragma: no cover - src laid bare on sys.path
 try:
     from .flywire_ids import (
         canonicalize_flywire_id_expr,
+        is_fanc_dataset,
         normalize_flywire_body_id,
     )
 except ImportError:  # pragma: no cover - src laid bare on sys.path
     from flywire_ids import (
         canonicalize_flywire_id_expr,
+        is_fanc_dataset,
         normalize_flywire_body_id,
     )
 
@@ -138,6 +154,33 @@ PRODUCT_LABELS = {
     "peripheral_nerves": "FANC peripheral nerve annotations",
     "per_neuropil": "FANC per-neuropil connections",
 }
+
+# Native-space 3D geometry layers and optional per-synapse product in the same
+# public CC-BY bucket (all coordinates in native FANC nanometres; per-synapse
+# coordinates are in 4.3 x 4.3 x 45 nm voxels matching the native mesh grid).
+NATIVE_NEURON_MESH_PATH = "meshes/FANC/FANC_neurons"
+NATIVE_VOLUME_MESH_PATH = "alignmentV4/volume_meshes"
+SYNAPSE_TABLE_PRODUCT = (
+    f"CAVE/{CAVE_RELEASE}/"
+    "synapses_nov2022_human_readable_id_size_prerootid_postrootid_"
+    "prex_prey_prez_neuropil.parquet"
+)
+SYNAPSE_TABLE_SIZE = 786_547_467  # bytes; measured on the v1816 product
+FANC_SYNAPSE_VOXEL_NM = (4.3, 4.3, 45.0)
+VOLUME_AGGREGATES = {
+    1: "FANC outline",
+    2: "VNC neuropil",
+}
+# Spelling aliases mapping FANC connectivity ROI base names onto the exact
+# segment_properties labels shipped in alignmentV4/volume_meshes.
+ROI_MESH_ALIASES = {
+    "ITD_HC": "ITD halt. chi.",
+    "ITD_HT": "ITD halt. tr.",
+}
+# Verified anatomical midline in native FANC space (left somas median 114.6 um,
+# right somas median 235.7 um; used when splitting bilateral neuropil meshes for
+# _L / _R visualization requests).
+FANC_MIDLINE_X_NM = 175_150.0
 
 SOURCE_NAME = "fanc_public_gcs"
 COVERAGE_NOTES = (
@@ -1178,3 +1221,566 @@ def prepare_dataset_tables(dataset, dataset_dir, project_root=None,
                 ok = False
 
     return ok
+
+
+# ---------------------------------------------------------------------------
+# Phase G: Native-mesh -> SWC skeletonization & shared raw skeleton cache
+# ---------------------------------------------------------------------------
+
+_CELL_ID_MAP_CACHE: dict[tuple[str, str], dict[str, int]] = {}
+_SOMA_IN_VNC_CACHE: dict[tuple[str, str], dict[str, bool]] = {}
+
+
+def decode_legacy_precomputed_mesh(raw: bytes):
+    """Decode one Neuroglancer legacy precomputed mesh fragment.
+
+    Handles gzip transparently and returns ``(vertices_float32_Nx3,
+    faces_uint32_Mx3)`` in native nanometres.
+    """
+    import numpy as np
+
+    data = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    if len(data) < 4:
+        raise ValueError("Truncated precomputed mesh fragment (missing vertex count)")
+    num_vertices = struct.unpack_from("<I", data, 0)[0]
+    v_end = 4 + num_vertices * 12
+    if v_end > len(data):
+        raise ValueError(
+            f"Truncated precomputed mesh fragment: expected >= {v_end} bytes, "
+            f"got {len(data)}"
+        )
+    rem = len(data) - v_end
+    if rem % 12 != 0:
+        raise ValueError(f"Invalid precomputed mesh face byte length: {rem}")
+    vertices = (
+        np.frombuffer(data, dtype="<f4", count=num_vertices * 3, offset=4)
+        .reshape(num_vertices, 3)
+        .copy()
+    )
+    num_faces = rem // 12
+    faces = (
+        np.frombuffer(data, dtype="<u4", count=num_faces * 3, offset=v_end)
+        .reshape(num_faces, 3)
+        .copy()
+    )
+    return vertices, faces
+
+
+def fetch_precomputed_mesh_http(layer_path: str, segid: int,
+                                timeout: int = 180):
+    """Fetch and decode one Neuroglancer legacy precomputed mesh over HTTPS.
+
+    Returns ``(vertices, faces)`` in nanometres, or ``None`` when the segment
+    manifest is absent (HTTP 404).  Uses :func:`banc_public_data.http_get`, so
+    large fragments (18–163 MB) retry and resume transparently on mid-stream
+    drops with no authentication.
+    """
+    import numpy as np
+
+    manifest_url = f"{BUCKET_HTTP_BASE}/{layer_path}/meshes/{int(segid)}:0"
+    manifest_raw = http_get(
+        manifest_url, timeout=60, attempts=3, note=f"{layer_path} {segid}:0"
+    )
+    if manifest_raw is None:
+        return None
+    manifest = json.loads(manifest_raw.decode("utf-8", "replace"))
+    fragments = manifest.get("fragments") or []
+    if not fragments:
+        return None
+
+    all_v = []
+    all_f = []
+    v_offset = 0
+    for frag in fragments:
+        frag_url = f"{BUCKET_HTTP_BASE}/{layer_path}/meshes/{frag}"
+        raw = http_get(
+            frag_url, timeout=timeout, attempts=4, note=f"{layer_path} {frag}"
+        )
+        if raw is None:
+            return None
+        verts, faces = decode_legacy_precomputed_mesh(raw)
+        if len(verts) == 0:
+            continue
+        all_v.append(verts)
+        all_f.append(faces + v_offset)
+        v_offset += len(verts)
+
+    if not all_v:
+        return None
+    vertices = np.vstack(all_v) if len(all_v) > 1 else all_v[0]
+    faces = np.vstack(all_f) if len(all_f) > 1 else all_f[0]
+    return vertices, faces
+
+
+def lookup_fanc_cell_id(dataset, body_id, project_root=None) -> Optional[int]:
+    """Return the ``fanc_cell_id`` index for *body_id* from local tables, if any.
+
+    The public native mesh layer predates snapshot ``v1816`` slightly (~8% of
+    proofread ``v1816`` root IDs 404 by root ID); falling back to
+    ``cell_ids_v2.id`` recovers those meshes without a CAVE call.
+    """
+    import pandas as pd
+
+    folder = _dataset_folder(dataset)
+    root = _project_root(project_root)
+    pq_path = root / "datasets" / folder / f"{folder}_allneurons_neuron_df.parquet"
+    csv_path = root / "datasets" / folder / f"{folder}_allneurons_neuron_df.csv"
+    source = pq_path if pq_path.exists() else (csv_path if csv_path.exists() else None)
+    if source is None:
+        return None
+
+    key = (folder, os.path.abspath(str(source)))
+    mapping = _CELL_ID_MAP_CACHE.get(key)
+    if mapping is None:
+        mapping = {}
+        try:
+            if source.suffix == ".parquet":
+                df = pd.read_parquet(source, columns=["bodyId", "fanc_cell_id"])
+            else:
+                df = pd.read_csv(
+                    source, usecols=["bodyId", "fanc_cell_id"], low_memory=False
+                )
+            valid = df.dropna(subset=["bodyId", "fanc_cell_id"])
+            for bid, cid in zip(valid["bodyId"], valid["fanc_cell_id"]):
+                try:
+                    mapping[str(bid).strip()] = int(cid)
+                except (TypeError, ValueError):
+                    continue
+        except Exception:
+            mapping = {}
+        _CELL_ID_MAP_CACHE[key] = mapping
+    return mapping.get(str(body_id).strip())
+
+
+def lookup_fanc_soma_in_vnc(dataset, body_id, project_root=None) -> bool:
+    """Return False when metadata shows *body_id*'s soma lies outside the VNC.
+
+    Descending neurons have somas in the brain and sensory neurons have somas
+    in the periphery; leaving SWC ``label=0`` on those prevents stamping a
+    spurious soma marker onto a cut axon cross-section.
+    """
+    import pandas as pd
+
+    folder = _dataset_folder(dataset)
+    root = _project_root(project_root)
+    pq_path = root / "datasets" / folder / f"{folder}_allneurons_neuron_df.parquet"
+    csv_path = root / "datasets" / folder / f"{folder}_allneurons_neuron_df.csv"
+    source = pq_path if pq_path.exists() else (csv_path if csv_path.exists() else None)
+    if source is None:
+        return True
+
+    key = (folder, os.path.abspath(str(source)))
+    mapping = _SOMA_IN_VNC_CACHE.get(key)
+    if mapping is None:
+        mapping = {}
+        try:
+            cols = ["bodyId", "super_class", "fanc_soma_segment"]
+            if source.suffix == ".parquet":
+                df = pd.read_parquet(source, columns=cols)
+            else:
+                df = pd.read_csv(source, usecols=lambda c: c in cols, low_memory=False)
+            for row in df.itertuples(index=False):
+                bid = str(getattr(row, "bodyId", "")).strip()
+                if not bid:
+                    continue
+                sc = str(getattr(row, "super_class", "") or "").strip().lower()
+                seg = str(getattr(row, "fanc_soma_segment", "") or "").strip().lower()
+                outside = sc in ("descending", "sensory") or "brain" in seg
+                mapping[bid] = not outside
+        except Exception:
+            mapping = {}
+        _SOMA_IN_VNC_CACHE[key] = mapping
+    return mapping.get(str(body_id).strip(), True)
+
+
+def _drop_tiny_mesh_components(mesh, min_verts: int = 30):
+    """Drop tiny disconnected mesh specks before wavefront skeletonization."""
+    import numpy as np
+    import trimesh
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    faces = mesh.faces
+    n_v = len(mesh.vertices)
+    if n_v == 0 or len(faces) == 0:
+        return mesh
+    rows = np.concatenate([faces[:, 0], faces[:, 1], faces[:, 2]])
+    cols = np.concatenate([faces[:, 1], faces[:, 2], faces[:, 0]])
+    adj = csr_matrix(
+        (np.ones(len(rows), dtype=np.int8), (rows, cols)), shape=(n_v, n_v)
+    )
+    _, labels = connected_components(adj, directed=False)
+    counts = np.bincount(labels)
+    keep_v = counts[labels] >= min_verts
+    if not keep_v.any():
+        keep_v = labels == int(np.argmax(counts))
+    keep_f = keep_v[faces[:, 0]] & keep_v[faces[:, 1]] & keep_v[faces[:, 2]]
+    out = trimesh.Trimesh(vertices=mesh.vertices, faces=faces[keep_f], process=False)
+    out.remove_unreferenced_vertices()
+    return out
+
+
+def _prune_soma_spokes(swc_df, soma_nid: int, min_soma_radius_nm: float = 2000.0,
+                       radius_factor: float = 1.35):
+    """Prune radial artefact spokes trapped inside a large soma bulb.
+
+    Wavefront skeletonization of high-resolution EM somas (radius 3–7 um)
+    creates short radial stubs radiating from the soma center to the soma
+    surface.  After rerooting at the soma node, any child subtree whose
+    farthest node stays within ``radius_factor * soma_radius`` of the soma
+    center is dropped, provided at least one neurite branch exits that sphere.
+    """
+    import numpy as np
+
+    if swc_df is None or len(swc_df) < 3:
+        return swc_df
+    soma_rows = swc_df.loc[swc_df["node_id"] == soma_nid]
+    if soma_rows.empty:
+        return swc_df
+    soma_row = soma_rows.iloc[0]
+    soma_r = float(soma_row["radius"])
+    if not np.isfinite(soma_r) or soma_r < min_soma_radius_nm:
+        return swc_df
+
+    soma_xyz = np.array(
+        [float(soma_row["x"]), float(soma_row["y"]), float(soma_row["z"])],
+        dtype=np.float64,
+    )
+    children: dict[int, list[int]] = {}
+    coords: dict[int, np.ndarray] = {}
+    for row in swc_df.itertuples(index=False):
+        nid = int(row.node_id)
+        pid = int(row.parent_id)
+        children.setdefault(pid, []).append(nid)
+        coords[nid] = np.array(
+            [float(row.x), float(row.y), float(row.z)], dtype=np.float64
+        )
+
+    direct_children = children.get(int(soma_nid), [])
+    if len(direct_children) <= 1:
+        return swc_df
+
+    cutoff = soma_r * float(radius_factor)
+    subtrees = []
+    exiting = 0
+    for child in direct_children:
+        nodes_in_sub = []
+        max_dist = 0.0
+        q = deque([child])
+        while q:
+            cur = q.popleft()
+            nodes_in_sub.append(cur)
+            d = float(np.linalg.norm(coords[cur] - soma_xyz))
+            if d > max_dist:
+                max_dist = d
+            for nxt in children.get(cur, ()):
+                q.append(nxt)
+        is_spoke = max_dist <= cutoff
+        if not is_spoke:
+            exiting += 1
+        subtrees.append((is_spoke, nodes_in_sub))
+
+    if exiting == 0:
+        return swc_df
+
+    drop_ids = set()
+    for is_spoke, nodes_in_sub in subtrees:
+        if is_spoke:
+            drop_ids.update(nodes_in_sub)
+    if not drop_ids:
+        return swc_df
+
+    kept = swc_df.loc[~swc_df["node_id"].isin(drop_ids)].copy()
+    # Re-index node_id contiguously 1..N so parent references stay compact.
+    old_ids = kept["node_id"].astype(int).tolist()
+    remap = {old: idx for idx, old in enumerate(old_ids, start=1)}
+    kept["node_id"] = [remap[old] for old in old_ids]
+    kept["parent_id"] = [
+        -1 if int(pid) < 0 else remap.get(int(pid), -1)
+        for pid in kept["parent_id"].astype(int).tolist()
+    ]
+    return kept.reset_index(drop=True)
+
+
+def skeletonize_fanc_mesh(vertices, faces, body_id: int,
+                          target_faces: int = 150_000,
+                          soma_prune: bool = True,
+                          has_vnc_soma: bool = True):
+    """Convert one native FANC mesh into a healed, soma-rooted ``TreeNeuron``.
+
+    Uses only packages DROCAT already installs (``trimesh`` quadric
+    decimation, ``skeletor.skeletonize.by_wavefront`` via ``navis``,
+    ``scipy.spatial.cKDTree`` surface radii, ``navis.heal_skeleton``).
+    Coordinates and radii remain in native FANC nanometres; the soma root
+    node carries SWC ``label = 1`` and ``neuron.soma``.
+    """
+    import navis
+    import numpy as np
+    import skeletor as sk
+    import trimesh
+    from scipy.spatial import cKDTree
+
+    m_raw = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    m_raw.remove_unreferenced_vertices()
+    m_raw.merge_vertices()
+    m_raw.update_faces(m_raw.nondegenerate_faces())
+    m_raw.remove_unreferenced_vertices()
+    if len(m_raw.vertices) < 4 or len(m_raw.faces) < 4:
+        return None
+
+    orig_tree = cKDTree(np.asarray(m_raw.vertices, dtype=np.float64))
+
+    m_dec = m_raw
+    aggression = 7
+    for _pass in range(2):
+        if len(m_dec.faces) <= int(target_faces * 1.15):
+            break
+        m_dec = m_dec.simplify_quadric_decimation(
+            face_count=target_faces, aggression=aggression
+        )
+        m_dec.remove_unreferenced_vertices()
+        aggression = min(aggression + 2, 10)
+    m_dec = _drop_tiny_mesh_components(m_dec, min_verts=30)
+    if len(m_dec.vertices) < 4 or len(m_dec.faces) < 4:
+        return None
+
+    skel = sk.skeletonize.by_wavefront(m_dec, waves=2, step_size=2, progress=False)
+    df = skel.swc.copy()
+    if df is None or df.empty:
+        return None
+    if "label" not in df.columns:
+        df["label"] = 0
+    if "radius" not in df.columns:
+        df["radius"] = 0.0
+    df = df[["node_id", "label", "x", "y", "z", "radius", "parent_id"]].copy()
+
+    xyz = df[["x", "y", "z"]].to_numpy(dtype=np.float64)
+    radii = df["radius"].to_numpy(dtype=np.float64)
+    bad = (~np.isfinite(radii)) | (radii < 50.0)
+    if bad.any():
+        dists, _ = orig_tree.query(xyz[bad], k=1)
+        radii[bad] = np.maximum(dists, 50.0)
+    df["radius"] = radii
+
+    tn = navis.TreeNeuron(df, id=int(body_id), name=str(body_id), units="nm")
+    if len(tn.subtrees) > 1:
+        tn = navis.heal_skeleton(tn, method="LEAFS", inplace=False)
+
+    soma_nid = int(tn.nodes.loc[tn.nodes["radius"].idxmax(), "node_id"])
+    tn = navis.reroot_skeleton(tn, soma_nid, inplace=False)
+    clean_df = tn.nodes[
+        ["node_id", "label", "x", "y", "z", "radius", "parent_id"]
+    ].copy()
+    if soma_prune:
+        clean_df = _prune_soma_spokes(clean_df, soma_nid)
+
+    # Stamp SWC label=1 on the soma root node only when the neuron actually
+    # has a soma inside the VNC (not descending/sensory cut axons).
+    clean_df["label"] = 0
+    root_nid = None
+    root_mask = clean_df["parent_id"].astype(int) < 0
+    if has_vnc_soma and root_mask.any():
+        clean_df.loc[root_mask, "label"] = 1
+        root_nid = int(clean_df.loc[root_mask, "node_id"].iloc[0])
+
+    out = navis.TreeNeuron(
+        clean_df, id=int(body_id), name=str(body_id), units="nm"
+    )
+    out.soma = root_nid
+    return out
+
+
+def _skeleton_cache_path(dataset, body_id, project_root) -> Path:
+    return _provenance.raw_skeleton_cache_path(
+        _project_root(project_root), _dataset_folder(dataset), body_id
+    )
+
+
+def _serialize_swc_bytes(neuron) -> bytes:
+    """Serialize a TreeNeuron's node table to deterministic SWC text bytes."""
+    lines = []
+    for row in neuron.nodes[
+        ["node_id", "label", "x", "y", "z", "radius", "parent_id"]
+    ].itertuples(index=False):
+        lines.append(
+            f"{int(row.node_id)} {int(row.label)} "
+            f"{float(row.x):.2f} {float(row.y):.2f} {float(row.z):.2f} "
+            f"{float(row.radius):.2f} {int(row.parent_id)}\n"
+        )
+    return "".join(lines).encode("utf-8")
+
+
+def _load_cached_fanc_swc(cache_path: Path, dataset):
+    """Load one cached FANC TreeNeuron (units nm, soma/provenance restored)."""
+    import navis
+    import pandas as pd
+
+    if not cache_path.exists():
+        return None
+    try:
+        import zstandard as zstd
+
+        with open(cache_path, "rb") as handle:
+            with zstd.ZstdDecompressor().stream_reader(handle) as reader:
+                content = reader.read().decode("utf-8", "replace")
+        neuron = navis.read_swc(io.StringIO(content))
+        if neuron is None:
+            return None
+        neuron.id = int(
+            cache_path.name.replace(".swc.zst", "").replace(".swc.gz", "")
+        )
+        neuron.units = "nm"
+        if hasattr(neuron, "nodes") and "label" in neuron.nodes.columns:
+            marked = neuron.nodes.loc[
+                pd.to_numeric(neuron.nodes["label"], errors="coerce") == 1
+            ]
+            if not marked.empty:
+                neuron.soma = int(marked["node_id"].iloc[0])
+        neuron._drocat_source = (
+            _provenance.read_stored_source(content)
+            or _provenance.FANC_MESH_WAVEFRONT
+        )
+        neuron._drocat_source_dataset = canonical_dataset_name(dataset)
+        return neuron
+    except Exception as exc:
+        print(f"  [fanc] Ignoring unreadable cache entry {cache_path.name}: {exc}")
+        return None
+
+
+def _write_cached_fanc_swc(cache_path: Path, swc_bytes: bytes,
+                           source: str = _provenance.FANC_MESH_WAVEFRONT) -> None:
+    """Persist a raw FANC wavefront SWC (level 0) with provenance header."""
+    payload = _provenance.make_source_line(source) + swc_bytes
+    _provenance.write_compressed_swc_zst(str(cache_path), payload, simplification=0)
+
+
+def fetch_fanc_swc(dataset, body_id, project_root=None,
+                   use_cache: bool = True):
+    """Fetch one FANC neuron as a native-space ``navis.TreeNeuron`` (nm).
+
+    Checks the shared raw cache (``cache/fanc_v1816/skeletons/raw_skeletons/``)
+    first when ``use_cache=True``.  On a cache miss, downloads the native mesh
+    from ``meshes/FANC/FANC_neurons`` by ``body_id`` and falls back to
+    ``fanc_cell_id`` (``cell_ids_v2.id``) on HTTP 404 to handle root-id drift.
+    Skeletonizes the mesh via wavefront, prunes soma spokes, caches as
+    ``.swc.zst`` stamped with ``fanc_mesh_wavefront``, and returns the neuron.
+
+    Returns ``None`` cleanly when no mesh exists (unproofread neurons and
+    ~25% of proofread neurons have no public mesh).
+    """
+    if not is_fanc_dataset(dataset):
+        raise ValueError(f"fetch_fanc_swc requires a FANC dataset, got {dataset!r}")
+    reject_unknown_fanc_release(dataset)
+
+    body_id_str = str(body_id).strip()
+    body_id_int = int(body_id_str)
+    cache_path = _skeleton_cache_path(dataset, body_id_str, project_root)
+    if use_cache:
+        cached = _load_cached_fanc_swc(cache_path, dataset)
+        if cached is not None:
+            return cached
+
+    mesh = fetch_precomputed_mesh_http(NATIVE_NEURON_MESH_PATH, body_id_int)
+    if mesh is None:
+        cell_id = lookup_fanc_cell_id(dataset, body_id_str, project_root=project_root)
+        if cell_id is not None and cell_id != body_id_int:
+            mesh = fetch_precomputed_mesh_http(NATIVE_NEURON_MESH_PATH, cell_id)
+    if mesh is None:
+        return None
+
+    vertices, faces = mesh
+    has_vnc_soma = lookup_fanc_soma_in_vnc(
+        dataset, body_id_str, project_root=project_root
+    )
+    neuron = skeletonize_fanc_mesh(
+        vertices, faces, body_id=body_id_int, has_vnc_soma=has_vnc_soma
+    )
+    if neuron is None:
+        return None
+    neuron.id = body_id_int
+    neuron.units = "nm"
+    neuron._drocat_source = _provenance.FANC_MESH_WAVEFRONT
+    neuron._drocat_source_dataset = canonical_dataset_name(dataset)
+    if use_cache:
+        _write_cached_fanc_swc(
+            cache_path, _serialize_swc_bytes(neuron), _provenance.FANC_MESH_WAVEFRONT
+        )
+    return neuron
+
+
+# ---------------------------------------------------------------------------
+# Phase H: Optional per-synapse table download and per-pair derivation
+# ---------------------------------------------------------------------------
+
+def synapse_table_path(dataset, project_root=None) -> Path:
+    """Local path of the downloaded FANC per-synapse parquet."""
+    reject_unknown_fanc_release(dataset)
+    product = SYNAPSE_TABLE_PRODUCT.rsplit("/", 1)[-1]
+    return (
+        _project_root(project_root)
+        / "datasets"
+        / _dataset_folder(dataset)
+        / "downloads"
+        / product
+    )
+
+
+def derived_synapse_table_path(dataset, dataset_dir=None,
+                               project_root=None) -> Path:
+    """Path of the derived per-pair FANC synapse table consumed by 3D plots."""
+    reject_unknown_fanc_release(dataset)
+    folder = _dataset_folder(dataset)
+    base = (
+        Path(dataset_dir)
+        if dataset_dir is not None
+        else (_project_root(project_root) / "datasets" / folder)
+    )
+    return base / f"{folder}_synapse_table.parquet"
+
+
+def ensure_synapse_table(dataset, project_root=None, force: bool = False,
+                         progress_callback=None) -> Optional[Path]:
+    """Ensure the raw FANC per-synapse parquet (~786 MB) is downloaded locally."""
+    reject_unknown_fanc_release(dataset)
+    local = synapse_table_path(dataset, project_root)
+    url = f"{BUCKET_HTTP_BASE}/{SYNAPSE_TABLE_PRODUCT}"
+    print(
+        "  [fanc] Ensuring the per-synapse table is local "
+        "(~786 MB; downloaded once, resumed when partial)..."
+    )
+    return fetch_range_to_file(
+        url, local, force=force, progress_callback=progress_callback
+    )
+
+
+def compact_synapse_table(derived_path, progress_callback=None) -> bool:
+    """Bring a derived FANC synapse table to the lossless storage layout."""
+    return _banc_compact_synapse_table(
+        derived_path, progress_callback=progress_callback
+    )
+
+
+def ensure_synapse_derived_table(dataset, dataset_dir=None, project_root=None,
+                                 progress_callback=None) -> bool:
+    """Ensure ``datasets/fanc_v1816/fanc_v1816_synapse_table.parquet`` exists.
+
+    Downloads the 786 MB per-synapse parquet once (resumable), then streams it
+    into the standard per-pair synapse table with coordinates scaled from
+    FANC's 4.3 x 4.3 x 45 nm voxel grid to native nanometres.
+    """
+    reject_unknown_fanc_release(dataset)
+    derived = derived_synapse_table_path(dataset, dataset_dir, project_root)
+    if parquet_is_reusable(str(derived)):
+        compact_synapse_table(derived, progress_callback=progress_callback)
+        return True
+    raw_path = ensure_synapse_table(
+        dataset, project_root=project_root, progress_callback=progress_callback
+    )
+    if raw_path is None:
+        return False
+    return build_synapse_table(
+        raw_path,
+        derived,
+        progress_callback=progress_callback,
+        voxel_size_nm=FANC_SYNAPSE_VOXEL_NM,
+    )

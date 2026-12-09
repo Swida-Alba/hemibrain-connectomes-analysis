@@ -863,15 +863,20 @@ class TestFancDatasetService:
         assert info.available is True
         assert info.local_prepared is True
 
-    def test_probe_visualization_reports_no_swc_skeletons_reason(self, tmp_path):
-        from ui.dataset_service import CAP_ON_DEMAND, CAP_UNAVAILABLE
+    def test_probe_visualization_reports_on_demand_bucket_then_local(self, tmp_path):
+        from ui.dataset_service import CAP_ON_DEMAND, CAP_READY
 
         svc = self._svc(tmp_path)
-        state, reason = svc.probe_visualization("fanc_v1816")
-        assert state == CAP_UNAVAILABLE
-        assert state != CAP_ON_DEMAND
-        assert reason and "skeleton" in reason.lower()
-        assert "mesh" in reason.lower()
+        state, source = svc.probe_visualization("fanc_v1816")
+        assert state == CAP_ON_DEMAND
+        assert source == "bucket"
         info = svc.check_dataset_availability("fanc_v1816")
-        assert info.visualization_state == CAP_UNAVAILABLE
-        assert info.visualization_source == reason
+        assert info.visualization_state == CAP_ON_DEMAND
+        assert info.visualization_source == "bucket"
+
+        skel_dir = tmp_path / "cache" / "fanc_v1816" / "skeletons" / "raw_skeletons"
+        skel_dir.mkdir(parents=True)
+        (skel_dir / "648518346523998725.swc.zst").write_bytes(b"x")
+        state2, source2 = svc.probe_visualization("fanc_v1816")
+        assert state2 == CAP_READY
+        assert source2 == "local"

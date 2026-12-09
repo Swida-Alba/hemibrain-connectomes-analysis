@@ -105,8 +105,8 @@ configured workstation. The verifier needs no network.
   BANC (`banc_v626`/`banc_v888`) auto-prepares from its public bucket — no
   token, no manual downloads. FANC (`fanc_v1816`, a community draft of the
   female nerve cord) auto-prepares the same way from its public bucket
-  (~1.1 GB once; connectivity and pathfinding only — the release publishes
-  no neuron skeletons).
+  (~1.1 GB once; 3D skeletons derive on demand from native meshes for
+  proofread neurons).
 
 ## After installation: analysis skills are already local
 

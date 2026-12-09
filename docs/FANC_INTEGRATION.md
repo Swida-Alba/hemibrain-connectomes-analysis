@@ -24,9 +24,9 @@ tables and cached on disk.
 | Automatic cross-dataset type mapping | ✅ MANC same-name identity, BANC `fanc_cell_type` lane, MANC connector to male-cns |
 | Neuropil (ROI) data | ✅ 42 neuropils; per-neuropil connections and per-neuron ROI counts |
 | Neuron search / neuron index viewer | ✅ with FANC-specific columns (hemilineage, proofread, publications…) |
-| 3D neuron rendering (skeletons) | ❌ the bucket publishes neuron **meshes**, not SWC skeletons |
-| Morphology find-similar / comparison | ❌ refused with a reason (no skeletons) |
-| Synapse markers | ❌ not prepared in this release |
+| 3D neuron rendering (skeletons) | ✅ on-demand wavefront skeletonization from native public meshes (~75% of proofread neurons; cached as `.swc.zst`), native VNC + 23 neuropil/tract outlines |
+| Morphology comparison (intra-dataset) | ⚠️ provisional (runs on wavefront skeletons; Find Similar deferred pending vector-quality validation, like BANC) |
+| Synapse markers | ✅ optional ~786 MB download (Settings → FANC Dataset Downloads, level 2 · Synapses; pre-site markers only, default skip) |
 | NeuronBridge driver-line search | not hosted by NeuronBridge; the selector reports it |
 
 ## The reconstruction is a community draft — read this first
@@ -173,21 +173,45 @@ API `get_mapped_type` reads only curated tables and does not see lane 1.
   bilateral mirroring.
 - The ROI names differ from MANC's (`IntTct`, `HTct(UTct-T3)(R)`): there is
   no FANC ↔ MANC ROI-name correspondence yet.
-- ROI meshes / outlines: the bucket ships template outlines
-  (`VNC_templates/JRC2018_VNC_FEMALE/volume_meshes`, 23 labelled volumes in
-  JRC2018_VNC_FEMALE space); they are not wired into the 3D viewer in this
-  release.
+- ROI meshes / outlines: native VNC outline (`FANC outline`), inner neuropil
+  (`VNC neuropil`), 11 Court et al. 2020 neuropils, and 10 tracts live in
+  `alignmentV4/volume_meshes` (23 labelled volumes in native FANC nanometres)
+  and are cached automatically under `cache/fanc_v1816/meshes/`. Paired
+  `_L` / `_R` ROI requests split the bilateral mesh cleanly at the FANC
+  midline (`X = 175.15 µm`), and `ITD_HC` / `ITD_HT` map onto
+  `ITD halt. chi.` / `ITD halt. tr.`.
+
+## 3D visualization and synapse markers
+
+- **Skeletons (on demand, no token):** The public bucket ships native neuron
+  meshes (`meshes/FANC/FANC_neurons`) rather than SWC files. On first 3D render
+  of a neuron, DROCAT fetches its native mesh (retrying via `fanc_cell_id` on
+  HTTP 404 to recover ~8% root-ID drift), decimates and skeletonizes it with
+  `skeletor.skeletonize.by_wavefront` + surface-distance radii + soma-spoke
+  pruning, and caches the level-0 SWC as `cache/fanc_v1816/skeletons/raw_skeletons/<bodyId>.swc.zst`
+  (`# DROCAT source: fanc_mesh_wavefront`). Only proofread neurons have public
+  meshes (~75% of proofread cells, ≈6,200 neurons; 0% of non-proofread cells) —
+  neurons without a mesh are skipped cleanly.
+- **Coordinate space & cross-dataset 3D overlay:** FANC renders in native
+  `FANC` space (`−Y` anterior, `+Y` posterior, `−X` fly's left, `−Z` dorsal),
+  which bridges to `MANC` in 1 hop (`flybrains`, pure Python) for FANC ↔ MANC
+  3D overlays.
+- **Synapse markers (optional):** Opt into synapse rendering (default `skip`
+  in the Visualization tab) or check level 2 in Settings → **FANC Dataset
+  Downloads** to download the ~786 MB per-synapse parquet once (resumable) and
+  derive `datasets/fanc_v1816/fanc_v1816_synapse_table.parquet` scaled from
+  the 4.3 × 4.3 × 45 nm voxel grid to native nanometres. Like BANC, FANC
+  publishes pre-synaptic site coordinates only, so markers draw as pre-site
+  scatter points.
 
 ## What is not available
 
-- **3D neuron rendering and morphology.** The bucket publishes neuron meshes
-  (native FANC space and registered to JRC2018_VNC_FEMALE), not SWC
-  skeletons, and DROCAT's rendering pipeline is skeleton-based. Morphology
-  find-similar, morphology comparison and skeleton visualisation refuse
-  FANC with an explicit reason; nothing falls into a FAFB, CAVE or neuPrint
-  path.
-- **Synapse markers.** The per-synapse table (45,055,925 rows, 786 MB) is in
-  the bucket but is not prepared.
+- **Morphology Find Similar.** Deferred pending vector-quality validation on
+  wavefront skeletons (identical to BANC; intra-dataset Morphology Comparison
+  runs with a provisional-scores warning, and 3D visualization works).
+- **Bulk "Download All Skeletons".** Because each native neuron mesh is
+  18–163 MB before skeletonization, FANC derives skeletons per neuron on demand
+  rather than bulk-downloading all 22,007 cells.
 - **NeuronBridge.** NeuronBridge does not host FANC bodies; the driver-line
   search reports the dataset as unavailable.
 

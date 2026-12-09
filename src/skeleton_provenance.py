@@ -46,6 +46,7 @@ LOCAL_EXTRUSION_FIX = "local_extrusion_fix"
 BANC_GCS_L2 = "banc_gcs_l2"
 BANC_GCS_FULL = "banc_gcs_full"
 BANC_GCS_PCG_UM_X1000 = "banc_gcs_pcg_um_x1000"
+FANC_MESH_WAVEFRONT = "fanc_mesh_wavefront"
 NEUPRINT_FETCH = "neuprint.fetch_skeleton"
 FAFB_CODEX_HEALED = "fafb_codex_healed"
 

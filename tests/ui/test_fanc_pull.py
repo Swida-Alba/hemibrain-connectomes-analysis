@@ -50,7 +50,7 @@ def test_fanc_puller_runs_necessary_level_and_reports_progress(
     monkeypatch, tmp_path
 ):
     """FancPuller.start runs ensure_fanc_data then build_connection_cache."""
-    from ui.fanc_pull import FancPuller, LEVEL_NECESSARY, LEVEL_ORDER
+    from ui.fanc_pull import FancPuller, LEVEL_NECESSARY
 
     calls = []
     seen_progress = []
@@ -72,7 +72,7 @@ def test_fanc_puller_runs_necessary_level_and_reports_progress(
     )
 
     puller = FancPuller()
-    assert puller.start("fanc_v1816", list(LEVEL_ORDER), project_root=tmp_path)
+    assert puller.start("fanc_v1816", [LEVEL_NECESSARY], project_root=tmp_path)
     puller._thread.join(timeout=10)
     assert not puller._thread.is_alive()
 
@@ -162,18 +162,36 @@ def test_fanc_puller_cancel_and_single_run_guard(monkeypatch, tmp_path):
     assert state["summary"]["completed"] == []
 
 
-def test_fanc_puller_rejects_synapses_and_skeletons_levels(tmp_path):
-    from ui.fanc_pull import FancPuller, LEVEL_NECESSARY, LEVEL_SYNAPSES
+def test_fanc_puller_runs_synapses_level_and_rejects_bulk_skeletons(monkeypatch, tmp_path):
+    from ui.fanc_pull import FancPuller, LEVEL_SYNAPSES
+
+    syn_calls = []
+
+    class _StubFpd:
+        @staticmethod
+        def reject_unknown_fanc_release(dataset):
+            return None
+
+        @staticmethod
+        def ensure_synapse_derived_table(dataset, dataset_dir, project_root=None,
+                                         progress_callback=None):
+            syn_calls.append((dataset, Path(dataset_dir), Path(project_root)))
+            if progress_callback:
+                progress_callback(100, 200, "Downloading synapses...")
+            return True
+
+    _install_stub_converter(monkeypatch)
+    monkeypatch.setattr("ui.fanc_pull._import_fanc_public_data", lambda: _StubFpd)
 
     puller = FancPuller()
-    with pytest.raises(ValueError, match="not available yet"):
-        puller.start("fanc_v1816", [LEVEL_SYNAPSES], project_root=tmp_path)
-    with pytest.raises(ValueError, match="not available yet"):
-        puller.start(
-            "fanc_v1816",
-            [LEVEL_NECESSARY, LEVEL_SYNAPSES],
-            project_root=tmp_path,
-        )
+    assert puller.start("fanc_v1816", [LEVEL_SYNAPSES], project_root=tmp_path)
+    puller._thread.join(timeout=10)
+    state = puller.state
+    assert state["done"] is True
+    assert state["error"] is None
+    assert state["summary"]["completed"] == [LEVEL_SYNAPSES]
+    assert len(syn_calls) == 1 and syn_calls[0][0] == "fanc_v1816"
+
     with pytest.raises(ValueError, match="skeleton"):
         puller.start("fanc_v1816", ["skeletons"], project_root=tmp_path)
     assert puller.running is False
@@ -209,7 +227,13 @@ def test_fanc_level_status_tracks_local_tables_and_cache(tmp_path):
     status0 = fanc_level_status("fanc_v1816", project_root=tmp_path)
     assert status0[LEVEL_NECESSARY]["complete"] is False
     assert status0[LEVEL_SYNAPSES]["complete"] is False
-    assert "not available yet" in status0[LEVEL_SYNAPSES]["detail"]
+    assert status0[LEVEL_SYNAPSES]["available"] is True
+    assert "786 MB" in status0[LEVEL_SYNAPSES]["detail"]
+
+    (dataset_dir / "fanc_v1816_synapse_table.parquet").write_bytes(b"x")
+    status_syn = fanc_level_status("fanc_v1816", project_root=tmp_path)
+    assert status_syn[LEVEL_SYNAPSES]["complete"] is True
+    assert "3D synapse markers ready" in status_syn[LEVEL_SYNAPSES]["detail"]
 
     (dataset_dir / "fanc_v1816_merged_connections.parquet").write_bytes(b"x")
     status1 = fanc_level_status("fanc_v1816", project_root=tmp_path)

@@ -741,16 +741,20 @@ def ensure_synapse_table(dataset, project_root=None, force: bool = False,
 
 
 def build_synapse_table(per_synapse_parquet: Path, derived_path: Path,
-                        progress_callback=None) -> bool:
+                        progress_callback=None,
+                        voxel_size_nm=None) -> bool:
     """Aggregate the per-synapse parquet into a per-pair synapse table.
 
     The remote table stores one row per detected synapse (pre-site
-    coordinates only, nanometres, root-id 0 placeholders included).  The
+    coordinates only, root-id 0 placeholders included).  When
+    ``voxel_size_nm=(sx, sy, sz)`` is given (e.g. FANC's ``(4.3, 4.3, 45.0)``),
+    coordinates are scaled to nanometres before aggregation; when ``None``
+    (BANC), coordinates are already in nanometres.  The
     derived table carries one row per (pre, post) pair: ``syn_count``
     (synapses per pair) and the mean pre-site position.  The release has
     no post-site coordinates, so no post columns are written — the reader
     mirrors the pre-site position onto ``x/y/z_post`` after loading,
-    which keeps BANC synapse markers on the pre-synaptic site without
+    which keeps synapse markers on the pre-synaptic site without
     persisting three duplicate columns (39.5% of the old file).
 
     Streams row-group by row-group so peak memory stays bounded; partial
@@ -761,6 +765,11 @@ def build_synapse_table(per_synapse_parquet: Path, derived_path: Path,
     try:
         import polars as pl
 
+        scale_x, scale_y, scale_z = (
+            (float(voxel_size_nm[0]), float(voxel_size_nm[1]),
+             float(voxel_size_nm[2]))
+            if voxel_size_nm is not None else (1.0, 1.0, 1.0)
+        )
         running = None
         columns = ["pre_root_id", "post_root_id", "pre_x", "pre_y", "pre_z"]
         import pyarrow.parquet as pq
@@ -795,9 +804,9 @@ def build_synapse_table(per_synapse_parquet: Path, derived_path: Path,
                 fold(frame.with_columns(
                     pl.col("pre_root_id").cast(pl.Int64),
                     pl.col("post_root_id").cast(pl.Int64),
-                    pl.col("pre_x").cast(pl.Float64),
-                    pl.col("pre_y").cast(pl.Float64),
-                    pl.col("pre_z").cast(pl.Float64),
+                    (pl.col("pre_x").cast(pl.Float64) * scale_x).alias("pre_x"),
+                    (pl.col("pre_y").cast(pl.Float64) * scale_y).alias("pre_y"),
+                    (pl.col("pre_z").cast(pl.Float64) * scale_z).alias("pre_z"),
                 ))
             if progress_callback is not None:
                 progress_callback(group + 1, n_groups)
@@ -831,7 +840,7 @@ def build_synapse_table(per_synapse_parquet: Path, derived_path: Path,
                                   progress_callback=progress_callback)
         return True
     except Exception as exc:
-        print(f"  ⚠️ Failed to build the BANC synapse table: {exc}")
+        print(f"  ⚠️ Failed to build the synapse table: {exc}")
         return False
 
 

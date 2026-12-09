@@ -307,8 +307,11 @@ class MorphologyProfileComparer:
         self.methods = (["vector_v2", "nblast"] if self.method == "both"
                         else [self.method])
         if is_fanc_dataset(self.dataset):
-            from utils.flywire_readiness import require_flywire_skeleton_access
-            require_flywire_skeleton_access(self.dataset)
+            self._note(
+                "FANC morphology comparison runs on wavefront skeletons "
+                "derived from native public meshes (~75% of proofread neurons "
+                "have meshes; vector quality is still provisional): spot-check "
+                "surprising pairs in the 3D scene.")
         if is_banc_dataset(self.dataset):
             # User 2026-09-29: BANC comparison runs, with the caveat
             # disclosed — never gated. Scores come from the public L2/full

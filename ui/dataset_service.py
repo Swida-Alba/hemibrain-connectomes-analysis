@@ -1050,12 +1050,7 @@ class DatasetService:
         in the public release (meshes only); NeuPrint streams.
         """
         family = self.family_of(dataset)
-        if family == "fanc":
-            return (
-                CAP_UNAVAILABLE,
-                "no SWC skeletons in public release (meshes only)",
-            )
-        if family == "banc":
+        if family in ("banc", "fanc"):
             skel_dir = (self._cache_dir / dataset_to_folder(dataset)
                         / "skeletons" / "raw_skeletons")
             if skel_dir.is_dir() and any(skel_dir.glob("*.swc*")):

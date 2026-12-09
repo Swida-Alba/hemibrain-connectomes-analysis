@@ -14,7 +14,7 @@ Use the exact identifiers below. Version suffixes are significant.
 | `flywire_FAFB_v783` | FlyWire local files (+ Codex lazy fetch) | requires converted local files; `flywire_codex` token enables Settings downloads and lazy per-neuron skeleton fetch (cached into the `codex_skeleton_cache.zip` overlay); CAVE token is an advanced config-file-only fallback |
 | `banc_v888` | Public BANC bucket (auto-prepared) | no token; neuron metadata + connections auto-download on first use; manual Codex files remain an offline fallback |
 | `banc_v626` | Public BANC bucket (auto-prepared) | legacy BANC release; same public-bucket preparation |
-| `fanc_v1816` | Public FANC bucket (auto-prepared, ~1.1 GB once) | no token; unthresholded connections + 42 neuropils; **community draft** (8,340 of 22,007 neurons proofread); connectivity/pathfinding/comparison/type mapping only — no neuron skeletons |
+| `fanc_v1816` | Public FANC bucket (auto-prepared, ~1.1 GB once) | no token; unthresholded connections + 42 neuropils; **community draft** (8,340 of 22,007 neurons proofread); 3D skeletons derived on demand from native meshes (~75% of proofread neurons); optional ~786 MB pre-site synapse table |
 
 Validate local FAFB file layout with the repository's integration guides
 before running a large query; standalone BANC validity is checked by
@@ -39,8 +39,9 @@ Do not substitute a similarly named dataset silently.
   connect two annotated neurons and paths traverse annotated neurons only.
   Report that scope with the result.
 - Neuropil names use `_L` / `_R` suffixes (`IntTct_L`); `unassigned` is not
-  a neuropil. The release publishes neuron meshes, not SWC skeletons, so
-  3D neuron rendering and morphology workflows are refused with a reason.
+  a neuropil. 3D visualization derives skeletons on demand from native public
+  meshes (~75% of proofread neurons; cached as `.swc.zst`) with native VNC and
+  neuropil outlines; Morphology Find Similar stays deferred (like BANC).
 
 ### Exact local input layout
 

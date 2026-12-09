@@ -563,8 +563,10 @@ def create_settings_tab():
         # FANC dataset downloads (public bucket, no token)
         from ..fanc_pull import (
             FANC_NECESSARY_BYTES,
+            FANC_SYNAPSES_BYTES,
             LEVEL_NECESSARY as FANC_LEVEL_NECESSARY,
             LEVEL_ORDER as FANC_LEVEL_ORDER,
+            LEVEL_SYNAPSES as FANC_LEVEL_SYNAPSES,
             fanc_level_status,
             fanc_puller,
             fanc_stall_note,
@@ -590,13 +592,21 @@ def create_settings_tab():
                 "sidecar. They also prepare automatically the first time FANC "
                 "is used in a tool.")
 
+            fanc_synapses_cb = ui.checkbox(
+                "2 · Per-synapse table — optional (~786 MB download; derives "
+                "per-pair coordinates for 3D synapse markers; pre-sites only)",
+                value=False,
+            ).tooltip(
+                "Downloads the v1816 per-synapse parquet from the public FANC "
+                "bucket (resumable) and aggregates it into the per-pair "
+                "synapse table used for 3D pre-site markers.")
+
             ui.label(
-                "ℹ️ Neuron skeletons and 3D neuron rendering are not available "
-                "for FANC yet: the public release publishes neuron meshes, not "
-                "SWC skeletons (Morphology Find Similar / Comparison are "
-                "disabled). Connectivity, pathfinding, cross-dataset "
-                "comparison, and type mapping are fully available. Community "
-                "draft: 8,340 of 22,007 neurons proofread."
+                "ℹ️ 3D neuron visualization derives skeletons on demand from "
+                "native public meshes (~75% of proofread neurons have meshes; "
+                "cached locally as .swc.zst). Morphology Find Similar stays "
+                "deferred pending vector-quality validation. Community draft: "
+                "8,340 of 22,007 neurons proofread."
             ).classes("text-caption drocat-muted")
 
             fanc_status_labels = {
@@ -648,11 +658,15 @@ def create_settings_tab():
                               type="warning")
                     return
                 levels = [FANC_LEVEL_NECESSARY]
+                needed = FANC_NECESSARY_BYTES
+                if fanc_synapses_cb.value:
+                    levels.append(FANC_LEVEL_SYNAPSES)
+                    needed += FANC_SYNAPSES_BYTES
                 free = shutil.disk_usage(_fanc_free_space_anchor()).free
-                if FANC_NECESSARY_BYTES > free:
+                if needed > free:
                     ui.notify(
-                        "Not enough disk space for FANC tables and caches "
-                        f"(~1.1 GB needed; {human_bytes(free)} free)",
+                        "Not enough disk space for the selected FANC downloads "
+                        f"({human_bytes(needed)} needed; {human_bytes(free)} free)",
                         type="negative")
                     return
                 try:
@@ -1124,10 +1138,15 @@ def create_settings_tab():
                         is_fanc_dataset,
                     )
                 if is_fanc_dataset(dataset):
-                    message = flywire_manual_skeleton_instruction(dataset)
-                    skeleton_status.text = "Skeletons unavailable (FANC)"
-                    skeleton_result.text = f"❌ {message}"
-                    ui.notify(message, type="warning")
+                    message = (
+                        "FANC skeletons are derived on demand per neuron from "
+                        "native public meshes (~18–163 MB per mesh) when "
+                        "visualizing; bulk-downloading all 22,007 neurons is "
+                        "not supported here."
+                    )
+                    skeleton_status.text = "On-demand per neuron (FANC)"
+                    skeleton_result.text = f"ℹ️ {message}"
+                    ui.notify(message, type="info")
                     return
                 if is_fafb_dataset(dataset):
                     message = flywire_manual_skeleton_instruction(dataset)

@@ -2346,6 +2346,8 @@ def dataset_native_space(dataset: str) -> str:
         return 'FLYWIRE'
     if 'banc' in d:
         return 'BANC'
+    if is_fanc_dataset(d):
+        return 'FANC'
     if 'male-cns' in d or 'malecns' in d or 'optic' in d:
         return 'JRCFIB2022Mraw'
     if 'hemibrain' in d:
@@ -2390,6 +2392,10 @@ def dataset_render_space(dataset: str) -> str:
         # BANC renders in its native space (public skeleton/ROI products
         # share one nanometre coordinate frame).
         return 'BANC'
+    if is_fanc_dataset(d):
+        # FANC renders in its native space (native neuron meshes, volume
+        # outlines, and scaled synapse coordinates all share one nm frame).
+        return 'FANC'
     if ('male-cns' in d or 'malecns' in d or 'optic' in d):
         return 'JRCFIB2022M'
     if 'hemibrain' in d:
@@ -2498,6 +2504,17 @@ def dataset_view_cameras(dataset: str, brain_mesh=None, distance: float = 2.5,
             'Bottom': _cam((0, 0, -1), (0, -1, 0)),
             'Left': _cam((1, 0, 0), (0, 0, 1)),
             'Right': _cam((-1, 0, 0), (0, 0, 1)),
+        }
+    elif is_fanc_dataset(d):
+        # Native FANC axes: anterior = -Y, posterior = +Y, dorsal = -Z,
+        # ventral = +Z, fly's left = -X, fly's right = +X.
+        table = {
+            'Front': _cam((0, -1, 0), (0, 0, -1)),
+            'Back': _cam((0, 1, 0), (0, 0, -1)),
+            'Top': _cam((0, 0, -1), (0, 1, 0)),
+            'Bottom': _cam((0, 0, 1), (0, -1, 0)),
+            'Left': _cam((-1, 0, 0), (0, 0, -1)),
+            'Right': _cam((1, 0, 0), (0, 0, -1)),
         }
     elif 'manc' in d:
         table = {
@@ -4074,7 +4091,12 @@ class VisualizeSkeleton:
         provenance observable and directly testable.  BANC is checked first
         so legacy ``flywire_BANC_*`` aliases can never inherit a FAFB notice.
         """
-        if is_banc_dataset(self.dataset):
+        if is_fanc_dataset(self.dataset):
+            self._vprint(
+                '  ℹ️  FANC public release source selected '
+                '(native meshes → wavefront SWC; public bucket; no CAVE token).',
+                level='simple')
+        elif is_banc_dataset(self.dataset):
             self._vprint(
                 '  ℹ️  BANC public release source selected '
                 '(SWC-first; public bucket; no CAVE token).',
@@ -4263,13 +4285,14 @@ class VisualizeSkeleton:
         dataset_name = str(dataset or '')
         is_fafb = is_fafb_dataset(dataset_name)
         is_banc = is_banc_dataset(dataset_name)
+        is_fanc = is_fanc_dataset(dataset_name)
 
         if is_fafb:
             family = 'FlyWire FAFB'
             threshold = 0.95
-        elif is_banc:
-            # BANC has its own public-release SWC pipeline and does not use
-            # the FAFB mesh warning threshold.
+        elif is_banc or is_fanc:
+            # BANC and FANC use their own public-release SWC pipelines and do
+            # not use the FAFB mesh warning threshold.
             return None
         else:
             family = 'NeuPrint'
@@ -9637,13 +9660,19 @@ class VisualizeSkeleton:
                                        dataset_folder(self.dataset))
 
             # Use the converter module to ensure data is ready
-            if is_banc_dataset(self.dataset):
+            if is_fanc_dataset(self.dataset):
+                import FANC_file_converter
+                success = FANC_file_converter.ensure_fanc_data(self.dataset, dataset_dir)
+            elif is_banc_dataset(self.dataset):
                 success = BANC_file_converter.ensure_banc_data(self.dataset, dataset_dir)
             else:
                 success = FAFB_file_converter.ensure_flywire_data(self.dataset, dataset_dir)
 
             if not success:
-                source_name = "BANC" if is_banc_dataset(self.dataset) else "FAFB"
+                source_name = (
+                    "FANC" if is_fanc_dataset(self.dataset)
+                    else ("BANC" if is_banc_dataset(self.dataset) else "FAFB")
+                )
                 print(f"\\n\033[31mCRITICAL ERROR: {source_name} data preparation failed.\033[0m")
                 print("Please follow the instructions above to download the required files.")
                 raise RuntimeError(
@@ -11483,7 +11512,7 @@ class VisualizeSkeleton:
         that separate mesh cache is explicitly enabled.
         """
         if is_local_connectome_dataset(self.dataset) or self.client_type in {
-                'flywire', 'banc'}:
+                'flywire', 'banc', 'fanc'}:
             return []
 
         all_fetch_ids = []
@@ -13776,6 +13805,212 @@ class VisualizeSkeleton:
 
         return neuron_vols, False
 
+    def _resolve_fanc_sources(self, body_ids, use_cache=True):
+        """Resolve per-body FANC sources (native meshes -> wavefront SWCs).
+
+        Isolated from the FAFB and BANC resolvers: checks the shared raw SWC
+        cache first, then calls ``fanc_public_data.fetch_fanc_swc`` (which
+        fetches native meshes with ``fanc_cell_id`` fallback on 404, runs
+        wavefront skeletonization + soma-spoke pruning, and caches as level-0
+        ``.swc.zst``).  Unproofread neurons (~25% of proofread and 100% of
+        non-proofread cells) have no public mesh and are skipped cleanly.
+        """
+        import fanc_public_data
+
+        requested = normalize_flywire_body_ids(body_ids)
+        sources = {}
+        skeleton_cache = {}
+        remaining = list(requested)
+
+        if use_cache and self.cache_neurons:
+            raw_skeletons, missing = self._load_api_cached_skeletons(remaining)
+            for key, neuron in (raw_skeletons or {}).items():
+                canonical = normalize_flywire_body_id(key)
+                sources[canonical] = 'raw_cache'
+                skeleton_cache[canonical] = neuron
+            remaining = missing
+
+        total = len(remaining)
+        if total:
+            self._vprint(
+                f'  🌐 Fetching & skeletonizing {total} FANC neuron(s) from '
+                f'native public meshes (cached once as .swc.zst)...',
+                level='simple')
+        for index, body_id in enumerate(remaining, start=1):
+            try:
+                neuron = fanc_public_data.fetch_fanc_swc(
+                    self.dataset, body_id,
+                    project_root=self.script_path, use_cache=use_cache)
+            except Exception as exc:
+                neuron = None
+                self._vprint(
+                    f'  ⚠️ FANC skeletonization failed for {body_id}: {exc}',
+                    level='simple')
+            if neuron is None:
+                self._vprint(
+                    f'  ⚠️ No public mesh for FANC id {body_id} '
+                    f'(unproofread or absent from mesh layer); skipped',
+                    level='simple')
+                continue
+            canonical = normalize_flywire_body_id(body_id)
+            neuron.id = int(canonical)
+            sources[canonical] = 'fanc_mesh_wavefront'
+            skeleton_cache[canonical] = neuron
+            if index % 10 == 0 or index == total:
+                self._vprint(
+                    f'    prepared {index}/{total} FANC skeleton(s)',
+                    level='simple')
+        return sources, skeleton_cache
+
+    def _process_fanc_layer(self, neuron_vols, fanc_pipeline,
+                            progress_callback=None):
+        """FANC render processing for one layer (full-resolution wavefront SWCs).
+
+        Preserves FANC's real surface-distance radii and soma (never runs
+        BANC's uniform radius rescaling and never runs FAFB extrusion/CAVE
+        machinery).
+        """
+        report = progress_callback or (lambda *a, **k: None)
+
+        def stage_log(message):
+            if progress_callback is None:
+                self._vprint(message, level='full', use_tqdm=True)
+
+        def repair_radii(work):
+            if hasattr(work, 'nodes') and 'radius' in work.nodes.columns:
+                invalid_mask = (
+                    (work.nodes['radius'] <= 0)
+                    | (work.nodes['radius'].isna()))
+                if invalid_mask.any():
+                    work.nodes.loc[invalid_mask, 'radius'] = 50.0
+            elif hasattr(work, 'nodes'):
+                work.nodes['radius'] = 50.0
+
+        neurons_list = []
+        if neuron_vols is not None and len(neuron_vols) > 0:
+            neurons_list = (
+                list(neuron_vols)
+                if isinstance(neuron_vols, navis.NeuronList)
+                else [neuron_vols])
+
+        if self.skeleton_mode == 'tube':
+            target_simp = self.skeleton_mesh_simplification
+            soma_simp = self.soma_mesh_simplification
+            use_soma_aware = (
+                soma_simp is not None and soma_simp != target_simp)
+            decimator = (
+                self._simplify_mesh_vertex_clustering
+                if fanc_pipeline == 'artistic'
+                else self._simplify_mesh_fafb_fine)
+
+            all_mesh_neurons = []
+            for n in neurons_list:
+                neuron_id = getattr(n, 'id', None)
+                report(neuron_id, 'prepare')
+                work = n
+                if (fanc_pipeline == 'fast'
+                        and isinstance(n, navis.TreeNeuron)):
+                    try:
+                        report(neuron_id, 'reduce nodes')
+                        work, stats = simplify_skeleton_nodes(
+                            n, 1.0 - FAFB_FAST_NODE_RETENTION)
+                        stage_log(
+                            f'  🔽 reduce nodes {neuron_id} '
+                            f'{stats["raw_nodes"]}→{stats["achieved_nodes"]}')
+                    except Exception as exc:
+                        self._vprint(
+                            f'  ⚠️ node reduction failed for {neuron_id}: '
+                            f'{exc}', level='full', use_tqdm=True)
+                        work = n
+
+                if isinstance(work, navis.TreeNeuron):
+                    repair_radii(work)
+                    soma_pos = getattr(work, 'soma_pos', None)
+                    try:
+                        report(neuron_id, 'mesh')
+                        mesh_n = navis.conversion.tree2meshneuron(
+                            work,
+                            tube_points=self.SKELETON_TUBE_POINTS,
+                        )
+                    except Exception as exc:
+                        self._vprint(
+                            f'  ⚠️ tube meshing failed for {neuron_id}: {exc}',
+                            level='simple', use_tqdm=True)
+                        continue
+                else:
+                    mesh_n = work
+                    soma_pos = None
+
+                if hasattr(mesh_n, 'trimesh') and mesh_n.trimesh is not None:
+                    n_faces = len(mesh_n.trimesh.faces)
+                    target_faces = max(100, int(n_faces * (1 - target_simp)))
+                    target_faces = max(
+                        target_faces,
+                        min(BANC_FULL_MIN_KEEP_FACES, n_faces))
+                    if target_faces < n_faces:
+                        try:
+                            report(neuron_id, 'decimate')
+                            if (fanc_pipeline in {'fine', 'artistic'}
+                                    and use_soma_aware
+                                    and soma_pos is not None):
+                                simplified = (
+                                    self._simplify_mesh_with_soma_awareness(
+                                        mesh_n.trimesh,
+                                        skeleton_simp=target_simp,
+                                        soma_simp=soma_simp,
+                                        soma_pos=soma_pos,
+                                        soma_radius=self.soma_region_radius,
+                                        decimator=decimator,
+                                    ))
+                            else:
+                                simplified = decimator(
+                                    mesh_n.trimesh, target_faces)
+                            mesh_n = navis.MeshNeuron(simplified)
+                        except Exception as exc:
+                            self._vprint(
+                                f'  ⚠️ decimation failed for {neuron_id}: '
+                                f'{exc}', level='full', use_tqdm=True)
+                mesh_n.id = getattr(n, 'id', None)
+                if hasattr(n, 'name'):
+                    mesh_n.name = n.name
+                all_mesh_neurons.append(mesh_n)
+                report(neuron_id, 'ready', done=True)
+
+            if all_mesh_neurons:
+                neuron_vols = navis.NeuronList(all_mesh_neurons)
+            return neuron_vols, True
+
+        if self.skeleton_mode == 'line':
+            prepared_lines = []
+            for n in neurons_list:
+                neuron_id = getattr(n, 'id', None)
+                if isinstance(n, navis.TreeNeuron):
+                    self._ensure_line_soma(n)
+                    try:
+                        report(neuron_id, 'reduce nodes')
+                        preserve = (
+                            [int(n.soma)]
+                            if getattr(n, 'soma', None) is not None
+                            and not hasattr(n.soma, '__len__')
+                            else None
+                        )
+                        work, stats = simplify_skeleton_nodes(
+                            n, BANC_LINE_FULL_NODE_REDUCTION,
+                            preserve_nodes=preserve)
+                        if getattr(n, 'soma', None) is not None:
+                            work.soma = n.soma
+                        prepared_lines.append(work)
+                    except Exception:
+                        prepared_lines.append(n)
+                else:
+                    prepared_lines.append(n)
+                report(neuron_id, 'ready', done=True)
+            if prepared_lines:
+                neuron_vols = navis.NeuronList(prepared_lines)
+            return neuron_vols, False
+
+        return neuron_vols, False
+
     def _process_fafb_layer(self, neuron_vols,
                             fafb_pipeline,
                             render_mesh_cache=None,
@@ -14012,7 +14247,8 @@ class VisualizeSkeleton:
 
         is_fafb = is_fafb_dataset(self.dataset)
         is_banc = is_banc_dataset(self.dataset)
-        is_local_release = is_fafb or is_banc
+        is_fanc = is_fanc_dataset(self.dataset)
+        is_local_release = is_fafb or is_banc or is_fanc
         neuprint_pipeline = self._resolved_neuprint_skeleton_pipeline()
         use_neuprint_fine_pipeline = (
             not is_local_release
@@ -14058,7 +14294,14 @@ class VisualizeSkeleton:
             self._log_local_release_source_selection(
                 use_api_fetching=use_api_fetching)
 
-            if is_banc:
+            if is_fanc:
+                local_sources, local_skeleton_cache = (
+                    self._resolve_fanc_sources(
+                        all_local_body_ids,
+                        use_cache=bool(self.cache_neurons),
+                    )
+                )
+            elif is_banc:
                 # BANC resolves through its own public-bucket path; the
                 # FAFB resolver (healed ZIP / CAVE / extrusion repair) is
                 # never touched.
@@ -14417,6 +14660,14 @@ class VisualizeSkeleton:
             local_already_simplified = False
             if is_custom_layer:
                 neuron_vols = navis.NeuronList(custom_layer_neurons)
+            elif is_fanc:
+                neuron_vols, local_already_simplified = (
+                    self._process_fanc_layer(
+                        neuron_vols,
+                        local_pipeline,
+                        progress_callback=report_local_progress,
+                    )
+                )
             elif is_banc:
                 neuron_vols, local_already_simplified = (
                     self._process_banc_layer(
@@ -15612,16 +15863,47 @@ class VisualizeSkeleton:
         # rather than the paired inter-layer synapses; it bypasses the adjacent
         # layer loop and returns its own export.
         if self.synapse_mode == 'pre_post':
-            if is_banc_dataset(self.dataset):
+            if is_banc_dataset(self.dataset) or is_fanc_dataset(self.dataset):
+                release_label = 'BANC' if is_banc_dataset(self.dataset) else 'FANC'
                 self._vprint(
-                    '⚠️  pre/post site mode needs post-site coordinates, '
-                    'which the BANC release does not publish. Use the '
-                    'scatter/sphere mode to draw pre-synaptic site markers '
-                    'instead.', level='always')
+                    f'⚠️  pre/post site mode needs post-site coordinates, '
+                    f'which the {release_label} release does not publish. Use the '
+                    f'scatter/sphere mode to draw pre-synaptic site markers '
+                    f'instead.', level='always')
                 return
             return self._plot_pre_post_sites()
 
         synapse_frames = []
+
+        if is_fanc_dataset(self.dataset):
+            from fanc_public_data import ensure_synapse_derived_table as ensure_fanc_synapses
+
+            fanc_dataset_dir = os.path.join(
+                self.script_path, 'datasets',
+                canonical_dataset_name(self.dataset).replace(':', '_').replace('.', '_'))
+            self._vprint('  🌐 Checking the FANC per-synapse table '
+                         '(first use downloads ~786 MB from the public '
+                         'bucket)...', level='simple')
+            try:
+                fanc_synapse_ok = ensure_fanc_synapses(
+                    self.dataset, fanc_dataset_dir,
+                    project_root=self.script_path)
+            except Exception as exc:
+                fanc_synapse_ok = False
+                self._vprint(f'  ⚠️ FANC synapse table preparation failed: '
+                             f'{exc}', level='simple')
+            if not fanc_synapse_ok:
+                self._vprint(
+                    '  ⚠️ FANC synapse table unavailable; skipping synapse '
+                    'plotting for this run.', level='simple')
+                return
+            if self.synapse_mode not in ('scatter',):
+                self._vprint(
+                    '  ℹ️  FANC release provides pre-synaptic site '
+                    'coordinates only: rendering pre-site markers '
+                    '(scatter) instead of '
+                    f"'{self.synapse_mode}'.", level='simple')
+                self.synapse_mode = 'scatter'
 
         if is_banc_dataset(self.dataset):
             # One-time preparation: download the release per-synapse table
@@ -15670,13 +15952,14 @@ class VisualizeSkeleton:
             # neuron_info.csv.
             conn_df = None
 
-            # --- Begin FAFB/BANC/NeuPrint synapse loading logic ---
-            # FAFB and BANC use the same normalized table-reader mechanics,
-            # while their source identities and table paths remain separate.
-            if self.client_type in ('flywire', 'banc'):
+            # --- Begin FAFB/BANC/FANC/NeuPrint synapse loading logic ---
+            # FAFB, BANC, and FANC use the same normalized table-reader
+            # mechanics, while their source identities and table paths remain
+            # separate.
+            if self.client_type in ('flywire', 'banc', 'fanc'):
                 source_ids = set(self.neuron_dfs[i]['bodyId'].astype(str))
                 target_ids = set(self.neuron_dfs[i + 1]['bodyId'].astype(str))
-                # All FAFB/BANC connector consumers use this one
+                # All FAFB/BANC/FANC connector consumers use this one
                 # coordinate-normalizing synapse-table reader.  In addition to
                 # keeping rendering, site mode, and size estimation identical,
                 # it applies Parquet predicate pushdown and a run-scoped memo.
@@ -15701,6 +15984,12 @@ class VisualizeSkeleton:
                         self._vprint(
                             "  Prepare the BANC connection table from the "
                             "public release bucket; no CAVE token is needed.",
+                            level='full')
+                    elif is_fanc_dataset(self.dataset):
+                        self._vprint(
+                            "  Prepare the FANC synapse table via Settings > "
+                            "FANC Dataset Downloads (level 2 · Synapses); no "
+                            "token is needed.",
                             level='full')
                     self._vprint(f"  Save the file to: {dataset_dir}", level='full')
                     self._vprint(
@@ -16236,6 +16525,9 @@ class VisualizeSkeleton:
             elif is_banc_dataset(self.dataset):
                 import banc_public_data as bpd
                 bpd.compact_synapse_table(parquet_file)
+            elif is_fanc_dataset(self.dataset):
+                import fanc_public_data as fpd
+                fpd.compact_synapse_table(parquet_file)
         except Exception as exc:
             warn(f'  ⚠️ Local synapse table upgrade skipped: {exc}',
                  level='full')
@@ -16249,6 +16541,9 @@ class VisualizeSkeleton:
             elif is_banc_dataset(self.dataset):
                 import banc_public_data as bpd
                 bpd.ensure_synapse_derived_table(self.dataset, dataset_dir)
+            elif is_fanc_dataset(self.dataset):
+                import fanc_public_data as fpd
+                fpd.ensure_synapse_derived_table(self.dataset, dataset_dir)
         except Exception as exc:
             warn(f'  ⚠️ Could not rebuild the local synapse table: {exc}',
                  level='simple')
@@ -16280,7 +16575,9 @@ class VisualizeSkeleton:
             parquet_file = candidate if os.path.exists(candidate) else None
         if parquet_file is None or not os.path.exists(parquet_file):
             return None
-        if is_fafb_dataset(self.dataset) or is_banc_dataset(self.dataset):
+        if (is_fafb_dataset(self.dataset)
+                or is_banc_dataset(self.dataset)
+                or is_fanc_dataset(self.dataset)):
             self._ensure_local_synapse_table_ready(parquet_file)
         import pyarrow.parquet as pq
         try:
@@ -16512,7 +16809,7 @@ class VisualizeSkeleton:
 
         frames = []
         layer_count = len(self.neuron_layers)
-        if self.client_type in ('flywire', 'banc'):
+        if self.client_type in ('flywire', 'banc', 'fanc'):
             if layer_count > 1:
                 for index in range(layer_count - 1):
                     if not self._layers_adjacent(index):
@@ -16657,7 +16954,7 @@ class VisualizeSkeleton:
             return None, None
         layer_ids = set(str(b) for b in ndf['bodyId'].tolist())
 
-        if self.client_type in ('flywire', 'banc'):
+        if self.client_type in ('flywire', 'banc', 'fanc'):
             site_df = self._read_flywire_site_frame(layer_ids)
         else:
             site_df = self._fetch_neuprint_site_frame(layer_idx, layer_ids)
@@ -18555,6 +18852,29 @@ class VisualizeSkeleton:
         
         # Fetch from NeuPrint API
         if fetch_online:
+            # FANC ships its own native VNC neuropil and tract volume meshes
+            # (alignmentV4/volume_meshes) plus 42 paired connectivity ROIs.
+            # Never contact NeuPrint or male-cns for FANC ROI lists.
+            if is_fanc_dataset(self.dataset):
+                import json as _json
+                roi_names = set(self._get_fanc_region_map())
+                if os.path.exists(cache_file):
+                    try:
+                        with open(cache_file, 'r') as f:
+                            roi_names.update(_json.load(f))
+                    except Exception:
+                        pass
+                roi_list = sorted(roi_names)
+                if roi_list:
+                    try:
+                        os.makedirs(cache_dir, exist_ok=True)
+                        with open(cache_file, 'w', encoding='utf-8') as f:
+                            _json.dump(roi_list, f, indent=2)
+                    except Exception as e:
+                        self._vprint(f'⚠️ Failed to cache ROI list: {e}',
+                                     level='full')
+                return roi_list
+
             # BANC has no named ROI product of its own — the public
             # region_outlines layer only carries the four aggregate
             # outlines.  Offer the male-cns ROI set instead (mirroring
@@ -18762,10 +19082,11 @@ class VisualizeSkeleton:
             # (_scene_render_target kept the native scene there), where
             # there is no FAFB frame to level.
             d = str(self.dataset or '').lower()
-            return not any(k in d for k in ('manc', 'hemibrain'))
+            return not any(k in d for k in ('manc', 'hemibrain', 'fanc'))
         return self.brain_mesh == 'native' and (
             is_fafb_dataset(self.dataset)
-            and not is_banc_dataset(self.dataset))
+            and not is_banc_dataset(self.dataset)
+            and not is_fanc_dataset(self.dataset))
 
     def _get_fafb_tilt_correction_matrix(self):
         """Get the affine transformation matrix to correct FAFB/FLYWIRE left-right tilt.
@@ -19218,6 +19539,174 @@ class VisualizeSkeleton:
                 level='simple')
             return None, None
 
+    def _get_fanc_mesh_dir(self) -> str:
+        """Native FANC volume-mesh cache directory (``cache/fanc_v1816/meshes``)."""
+        folder = dataset_folder(self.dataset) if is_fanc_dataset(self.dataset) else 'fanc_v1816'
+        fanc_dir = os.path.join(self.script_path, 'cache', folder, 'meshes')
+        os.makedirs(fanc_dir, exist_ok=True)
+        return fanc_dir
+
+    def _fanc_mesh_file_path(self, mesh_dir: str, mesh_name: str) -> str:
+        safe = (str(mesh_name).strip()
+                .replace(' ', '_')
+                .replace('/', '_')
+                .replace('(', '_')
+                .replace(')', '_'))
+        return os.path.join(mesh_dir, f'{safe}.json')
+
+    def _get_fanc_region_map(self) -> dict:
+        """Map FANC native volume-mesh label -> segid from ``alignmentV4/volume_meshes``.
+
+        Cached at ``cache/fanc_v1816/region_name_map.json``.
+        """
+        import json as _json
+        from fanc_public_data import (
+            BUCKET_HTTP_BASE, NATIVE_VOLUME_MESH_PATH, VOLUME_AGGREGATES,
+            http_get,
+        )
+
+        folder = dataset_folder(self.dataset) if is_fanc_dataset(self.dataset) else 'fanc_v1816'
+        cache_dir = os.path.join(self.script_path, 'cache', folder)
+        map_file = os.path.join(cache_dir, 'region_name_map.json')
+        if os.path.exists(map_file):
+            try:
+                with open(map_file, 'r', encoding='utf-8') as handle:
+                    return {str(k): int(v) for k, v in _json.load(handle).items()}
+            except Exception:
+                pass
+        try:
+            url = (f"{BUCKET_HTTP_BASE}/{NATIVE_VOLUME_MESH_PATH}/"
+                   "segment_properties/info")
+            blob = http_get(url, timeout=60, note="fanc volume segment_properties")
+            if blob is None:
+                return {name: sid for sid, name in VOLUME_AGGREGATES.items()}
+            payload = _json.loads(blob.decode("utf-8", "replace"))
+            inline = payload.get("inline", payload)
+            region_map = {}
+            if isinstance(inline, dict) and "ids" in inline:
+                ids = [int(i) for i in inline.get("ids", [])]
+                props = inline.get("properties", [])
+                values = (props[0].get("values", []) if props else [])
+                for sid, label in zip(ids, values):
+                    if label:
+                        region_map[str(label)] = int(sid)
+            for sid, label in VOLUME_AGGREGATES.items():
+                region_map.setdefault(label, int(sid))
+            os.makedirs(cache_dir, exist_ok=True)
+            with open(map_file, 'w', encoding='utf-8') as handle:
+                _json.dump(region_map, handle, indent=2)
+            return region_map
+        except Exception as exc:
+            self._vprint(f'  ⚠️ Could not fetch the FANC volume map: {exc}',
+                         level='simple')
+            return {name: sid for sid, name in VOLUME_AGGREGATES.items()}
+
+    def _resolve_fanc_roi_spec(self, roi_name):
+        """Resolve a FANC ROI name (paired ``_L``/``_R`` or unpaired) to
+        ``(segid, canonical_label, side)`` or ``(None, None, None)``."""
+        import re as _re
+        from fanc_public_data import ROI_MESH_ALIASES
+
+        raw = str(roi_name or '').strip()
+        if not raw:
+            return None, None, None
+        region_map = self._get_fanc_region_map()
+        if raw in region_map:
+            return region_map[raw], raw, None
+        match = _re.match(r'^(.+?)(?:_(L|R)|\((L|R)\))$', raw)
+        side = None
+        base = raw
+        if match:
+            base = match.group(1)
+            side = match.group(2) or match.group(3)
+        canonical = ROI_MESH_ALIASES.get(base, base)
+        if canonical in region_map:
+            return region_map[canonical], canonical, side
+        # Case-insensitive fallback (e.g. mVAC / MVAC)
+        low_map = {k.lower(): (v, k) for k, v in region_map.items()}
+        hit = low_map.get(canonical.lower())
+        if hit:
+            return hit[0], hit[1], side
+        return None, None, None
+
+    def _split_fanc_hemisphere_volume(self, volume, side: str, display_name: str):
+        """Extract the left (``-X``) or right (``+X``) half of a bilateral FANC mesh."""
+        from fanc_public_data import FANC_MIDLINE_X_NM
+        import trimesh
+
+        if volume is None or side not in ('L', 'R'):
+            return volume
+        verts = np.asarray(volume.vertices, dtype=float)
+        faces = np.asarray(volume.faces, dtype=np.int64)
+        if len(faces) == 0:
+            return volume
+        centroids_x = verts[faces].mean(axis=1)[:, 0]
+        # Native FANC: fly's left = -X, fly's right = +X.
+        mask = (centroids_x < FANC_MIDLINE_X_NM) if side == 'L' else (
+            centroids_x >= FANC_MIDLINE_X_NM)
+        if not mask.any():
+            return volume
+        tm = trimesh.Trimesh(vertices=verts, faces=faces[mask], process=False)
+        tm.remove_unreferenced_vertices()
+        return navis.Volume(tm, name=display_name)
+
+    def _get_fanc_region_volume(self, roi_name: str, segid: int = None,
+                                side: str = None):
+        """Load (or fetch and cache) one native FANC volume mesh as ``navis.Volume``."""
+        from fanc_public_data import (
+            NATIVE_VOLUME_MESH_PATH, fetch_precomputed_mesh_http,
+        )
+        import trimesh
+
+        canonical = roi_name
+        if segid is None:
+            segid, canonical, resolved_side = self._resolve_fanc_roi_spec(roi_name)
+            if side is None:
+                side = resolved_side
+        if segid is None:
+            return None
+
+        mesh_dir = self._get_fanc_mesh_dir()
+        base_file = self._fanc_mesh_file_path(mesh_dir, canonical)
+        volume = None
+        if os.path.exists(base_file):
+            try:
+                volume = navis.Volume.from_json(base_file)
+            except Exception:
+                volume = None
+        if volume is None:
+            try:
+                mesh = fetch_precomputed_mesh_http(NATIVE_VOLUME_MESH_PATH, int(segid))
+                if mesh is None:
+                    return None
+                verts, faces = mesh
+                volume = navis.Volume(
+                    trimesh.Trimesh(
+                        vertices=np.asarray(verts, dtype=float),
+                        faces=np.asarray(faces, dtype=np.int64),
+                        process=False,
+                    ),
+                    name=canonical,
+                )
+                volume.to_json(base_file)
+            except Exception as exc:
+                self._vprint(f'  ⚠️ FANC volume mesh {canonical} unavailable: {exc}',
+                             level='simple')
+                return None
+        if side in ('L', 'R'):
+            return self._split_fanc_hemisphere_volume(volume, side, roi_name)
+        volume.name = roi_name
+        return volume
+
+    def _get_fanc_template_volume(self):
+        """Native FANC VNC outline (``alignmentV4/volume_meshes`` segid 1)."""
+        memo = getattr(self, '_fanc_template_volume_memo', None)
+        if memo is not None:
+            return memo
+        volume = self._get_fanc_region_volume('FANC outline', segid=1)
+        self._fanc_template_volume_memo = volume
+        return volume
+
     def _get_template_info(self):
         """Native template + skeleton transform path for the scene dataset.
 
@@ -19314,6 +19803,20 @@ class VisualizeSkeleton:
                 'template_obj': self._get_banc_template_volume(),
                 'mesh_name': 'BANC (brain)',
                 'skip_transform': target == 'BANC',
+            }
+
+        # FANC datasets: native FANC VNC space (nanometres).  The template
+        # outline comes from alignmentV4/volume_meshes (segid 1) — VNC-only,
+        # no brain/VNC split, no transform in native mode.
+        elif is_fanc_dataset(dataset_lower):
+            source = 'FANC'
+            target = self._scene_render_target(source, 'FANC')
+            return {
+                'source': source,
+                'target': target,
+                'template_obj': self._get_fanc_template_volume(),
+                'mesh_name': 'FANC (VNC outline)',
+                'skip_transform': target == 'FANC',
             }
 
         # FlyWire / FAFB datasets — native FLYWIRE coordinates unless an
@@ -19773,6 +20276,19 @@ class VisualizeSkeleton:
                 'mesh': vnc_volume,
                 'mesh_name': 'BANC (VNC)'
             }
+
+        # FANC: VNC-only release; the inner VNC neuropil envelope (segid 2)
+        # complements the outer FANC VNC outline (segid 1).
+        elif is_fanc_dataset(dataset_lower):
+            vnc_vol = self._get_fanc_region_volume('VNC neuropil', segid=2)
+            if vnc_vol is None:
+                vnc_vol = self._get_fanc_template_volume()
+            if vnc_vol is None:
+                return None
+            return {
+                'mesh': vnc_vol,
+                'mesh_name': 'FANC (VNC neuropil)'
+            }
         
         # VNC mesh not available for other datasets
         return None
@@ -19915,14 +20431,34 @@ class VisualizeSkeleton:
             roi_source_space = None # Track the coordinate space of the ROI
             roi_needs_transform = False  # Track if ROI needs transform after loading
             
-            # Determine whether this is a FAFB or BANC local release. BANC
-            # aggregates have their own native source; named ROIs come from
-            # male-cns.
+            # Determine whether this is a FAFB, BANC, or FANC local release.
             is_flywire = is_fafb_dataset(self.dataset)
             is_banc_scene = is_banc_dataset(self.dataset)
+            is_fanc_scene = is_fanc_dataset(self.dataset)
 
             # Try dataset-specific directory first (with case-safe filename)
             mesh_file = self._get_mesh_file_path(mesh_dir, roi)
+
+            # FANC: native VNC neuropil and tract outlines come directly from
+            # alignmentV4/volume_meshes (never falls back to male-cns/hemibrain).
+            if is_fanc_scene:
+                segid, canonical, side = self._resolve_fanc_roi_spec(roi)
+                if segid is not None:
+                    fanc_vol = self._get_fanc_region_volume(
+                        roi, segid=segid, side=side)
+                    if fanc_vol is not None:
+                        target_json = self._fanc_mesh_file_path(
+                            self._get_fanc_mesh_dir(), roi)
+                        if side in ('L', 'R') or not os.path.exists(target_json):
+                            try:
+                                fanc_vol.to_json(target_json)
+                            except Exception:
+                                pass
+                        if os.path.exists(target_json):
+                            mesh_file = target_json
+                            source_info = "FANC native volume_meshes"
+                            roi_source_space = 'FANC'
+                            roi_needs_transform = False
 
             # BANC: region outlines come from the public region_outlines
             # layer (segid-keyed meshes sharing the SWCs' nanometre frame).
@@ -20020,10 +20556,10 @@ class VisualizeSkeleton:
                     #         print(f'   Warning: Failed to fetch "{roi}" via navis: {e}')
 
             # Standard logic for non-FlyWire or if file exists.
-            # FAFB and BANC are excluded: their named ROIs come from
-            # male-cns only — a miss must not pull a hemibrain-frame mesh.
+            # FAFB, BANC, and FANC are excluded: a miss must never pull a
+            # hemibrain/NeuPrint-frame mesh onto a local-release scene.
             if (not os.path.exists(mesh_file) and not is_flywire
-                    and not is_banc_scene):
+                    and not is_banc_scene and not is_fanc_scene):
                 # Try legacy fallback path (doesn't use case-safe encoding)
                 mesh_file_fallback = os.path.join(self.script_path, 'navis_roi_meshes_json', 'primary_rois', roi + '.json')
                 if os.path.exists(mesh_file_fallback):
@@ -20081,12 +20617,25 @@ class VisualizeSkeleton:
                         template_info = self._get_template_info()
                         target = template_info['target']
 
+                        # FANC ROI meshes come from alignmentV4/volume_meshes
+                        # in native FANC space; skip transform in native mode.
+                        if is_fanc_scene:
+                            source = roi_source_space or 'FANC'
+                            if source == target:
+                                self._vprint(f'ROI {roi} already in {target} (native FANC)', level='full')
+                            else:
+                                self._vprint(f'Transforming ROI {roi} ({source} -> {target})...', end='', level='full')
+                                try:
+                                    with self._suppress_output():
+                                        mesh = navis.xform_brain(mesh, source=source, target=target)
+                                except Exception as e:
+                                    self._vprint(f'⚠️ Failed to transform FANC ROI {roi}: {e}', level='full')
                         # For FAFB / BANC with ROIs from male-cns: ROIs
                         # are always placed in the dataset's native render
                         # space (FLYWIRE / BANC) — outline selections never
                         # retarget the scene.  Native BANC aggregates
                         # (source BANC) skip the transform entirely.
-                        if is_flywire or is_banc_scene:
+                        elif is_flywire or is_banc_scene:
                             # ROIs from male-cns need to be transformed
                             if roi_source_space:
                                 source = roi_source_space

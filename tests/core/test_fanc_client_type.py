@@ -415,17 +415,33 @@ def test_cave_data_fetcher_isolates_and_refuses_fanc(tmp_path, monkeypatch):
     assert load_repaired_skeletons(FANC, [A], project_root=str(tmp_path)) == {}
 
 
-def test_batch_skeleton_and_profile_comparer_and_visualizer_refuse_fanc_in_m1(tmp_path):
-    from morphology import fetch_skeletons_on_demand_batch
+def test_fanc_3d_readiness_and_morphology_comparison_vs_find_similar(tmp_path, monkeypatch):
+    from morphology import MorphologyComparer, fetch_skeletons_on_demand_batch
     from morphology_comparison import MorphologyProfileComparer
-    from utils.flywire_readiness import FlyWireSkeletonAccessError
-    from visualize_skeleton import VisualizeSkeleton
+    from utils.flywire_readiness import (
+        FlyWireSkeletonAccessError,
+        flywire_skeleton_readiness,
+        require_flywire_skeleton_access,
+    )
 
+    status = flywire_skeleton_readiness(FANC, project_root=tmp_path)
+    assert status["is_fanc"] is True and status["ready"] is True
+    assert status["cave_token"] is False and status["flywire_codex"] is False
+    assert require_flywire_skeleton_access(FANC, project_root=tmp_path, log=lambda *_: None)["ready"] is True
+
+    # Batch fetcher delegates to fanc_public_data.fetch_fanc_swc (never NeuPrint)
+    import fanc_public_data
+    monkeypatch.setattr(fanc_public_data, "fetch_fanc_swc", lambda *a, **k: None)
     assert fetch_skeletons_on_demand_batch(FANC, [A], project_root=str(tmp_path)) == {}
-    with pytest.raises(FlyWireSkeletonAccessError):
-        MorphologyProfileComparer(dataset=FANC, query=['DNg12'], output_dir=str(tmp_path))
-    with pytest.raises(FlyWireSkeletonAccessError):
-        VisualizeSkeleton(dataset=FANC, neuron_layers=['DNg12'], output_dir=str(tmp_path))
+
+    # Intra-dataset MorphologyProfileComparer runs with a provisional note (like BANC)
+    mpc = MorphologyProfileComparer(dataset=FANC, query=['DNg12'], output_dir=str(tmp_path))
+    assert any("provisional" in n.lower() for n in mpc._resolution_notes)
+
+    # Find Similar stays deferred (like BANC)
+    mc = MorphologyComparer(dataset=FANC, query='DNg12', output_dir=str(tmp_path))
+    with pytest.raises(FlyWireSkeletonAccessError, match="deferred"):
+        mc.find_similar()
 
 
 # ---------------------------------------------------------------------------

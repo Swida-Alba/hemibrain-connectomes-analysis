@@ -555,8 +555,9 @@ def _refresh_local_dataset_flags(results, service) -> bool:
 
 
 FANC_MORPHOLOGY_DISABLED_REASON = (
-    "Unavailable: the public FANC release publishes neuron meshes, not SWC "
-    "skeletons (connectivity, pathfinding, and type mapping remain available)."
+    "Deferred: wavefront skeletons from native FANC meshes (~75% of proofread "
+    "neurons) still need vector-quality validation (3D visualization, "
+    "connectivity, pathfinding, and type mapping are available)."
 )
 
 

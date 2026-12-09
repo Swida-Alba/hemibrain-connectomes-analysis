@@ -325,6 +325,13 @@ def _banc_public_source(root: Path, folder: str) -> str:
     return f"banc_public_gcs{suffix}"
 
 
+def _fanc_public_source(root: Path, folder: str) -> str:
+    """FANC skeletons are derived on demand from native public-bucket meshes."""
+    cache_dir = root / "cache" / folder / "skeletons"
+    suffix = " (cached)" if _first_existing([cache_dir]) else ""
+    return f"fanc_public_gcs{suffix}"
+
+
 def flywire_skeleton_readiness(
     dataset: object,
     project_root: Optional[str | Path] = None,
@@ -335,10 +342,9 @@ def flywire_skeleton_readiness(
     banc = is_banc_dataset(dataset)
     fafb = is_fafb_dataset(dataset)
     if fanc:
-        # The public FANC bucket publishes neuron meshes, not SWC skeletons:
-        # there is no skeleton source to be ready for yet (connectivity is
-        # unaffected).  Never report an ambient FAFB token as FANC readiness.
-        local_source = None
+        # FANC skeletons fetch on demand from native public-bucket meshes
+        # (wavefront skeletonization, cached as .swc.zst); no token needed.
+        local_source = _fanc_public_source(root, dataset_folder(dataset))
     elif banc:
         # BANC skeletons fetch on demand from the public release bucket —
         # no local bundle and no CAVE token is ever required.
@@ -353,11 +359,11 @@ def flywire_skeleton_readiness(
     cave_configured = False if (banc or fanc) else bool(_configured_cave_token(root))
     codex_configured = (
         False if (banc or fanc) else bool(_configured_codex_token(root)))
-    # BANC is always ready (public bucket); FANC has no skeleton source yet;
+    # BANC and FANC are always ready (public buckets, no token);
     # FAFB needs local data, the FlyWire Codex token (lazy per-neuron fetch),
     # or a CAVE token; NeuPrint datasets need neither.
-    ready = (False if fanc else ((not fafb) or local_source is not None
-                                 or codex_configured or cave_configured))
+    ready = ((not fafb) or local_source is not None
+             or codex_configured or cave_configured)
     return {
         "dataset": str(dataset or ""),
         "is_banc": banc,
@@ -378,10 +384,8 @@ def require_flywire_skeleton_access(
 ) -> dict:
     """Validate access for a local-release morphology workflow.
 
-    BANC is always accepted: skeletons fetch on demand from the public
-    release bucket and no CAVE token is involved.  FANC is refused with a
-    clear reason: its public bucket publishes neuron meshes, not SWC
-    skeletons.  FAFB is accepted when
+    BANC and FANC are always accepted: skeletons fetch on demand from their
+    public release buckets and no CAVE token is involved.  FAFB is accepted when
     local skeleton data, the FlyWire Codex token (lazy per-neuron fetch),
     or a CAVE token is available.  When all are absent, the log includes
     the local preparation and token setup instructions before raising a
@@ -391,15 +395,12 @@ def require_flywire_skeleton_access(
     status = flywire_skeleton_readiness(dataset, project_root)
     if status["is_fanc"]:
         log(
-            f"[DROCAT][dataset-guard] FANC neuron morphology is not "
-            f"available: the public FANC release bucket ('{status['dataset']}') "
-            f"publishes neuron meshes, not SWC skeletons. Connectivity, "
-            f"pathfinding and type mapping are unaffected."
+            f"[DROCAT][dataset-guard] FANC 3D skeleton access ready: native "
+            f"meshes fetch on demand from the public release bucket "
+            f"(fanc_public_gcs), skeletonize via wavefront, and cache locally "
+            f"as .swc.zst (~75% of proofread neurons have meshes; no token)."
         )
-        raise FlyWireSkeletonAccessError(
-            "FANC neuron morphology is not available yet: the public "
-            "release publishes neuron meshes, not SWC skeletons."
-        )
+        return status
     if not status["is_banc"] and not status["is_fafb"]:
         return status
 

@@ -266,14 +266,14 @@ def test_morphology_tab_excludes_and_disables_fanc_with_reason():
     )
     assert "fanc" in str(find_selector._props.get(":option-disable", ""))
     assert "fanc_v1816" in getattr(find_selector, "_drocat_disabled_datasets", [])
-    assert "fanc" in str(comp_selector._props.get(":option-disable", ""))
-    assert "fanc_v1816" in getattr(comp_selector, "_drocat_disabled_datasets", [])
+    # Intra-dataset Morphology Comparison runs on FANC with a provisional
+    # warning (matching BANC); only Find Similar disables FANC.
+    assert "fanc" not in str(comp_selector._props.get(":option-disable", ""))
 
     find_warning = next(
         el for el in client.elements.values()
-        if "FANC neuron morphology is not available yet"
+        if "FANC morphological similarity is deferred"
         in str(getattr(el, "text", ""))
-        and "Connectivity, pathfinding" in str(getattr(el, "text", ""))
     )
     assert find_warning.visible is False
     find_selector.set_value("fanc_v1816")
@@ -281,9 +281,8 @@ def test_morphology_tab_excludes_and_disables_fanc_with_reason():
 
     comp_warning = next(
         el for el in client.elements.values()
-        if "FANC neuron morphology is not available yet"
+        if "FANC morphology comparison runs on wavefront"
         in str(getattr(el, "text", ""))
-        and "Connectivity, pathfinding" not in str(getattr(el, "text", ""))
     )
     assert comp_warning.visible is False
     comp_selector.set_value(["fanc_v1816"])
@@ -391,6 +390,27 @@ def test_settings_start_skeleton_pull_refuses_fanc_defensively(monkeypatch):
 
     assert started == []
     texts = [str(getattr(el, "text", "")) for el in client.elements.values()]
-    assert any("Skeletons unavailable (FANC)" in t for t in texts), texts
-    assert any("neuron meshes, not SWC skeletons" in t for t in texts), texts
+    assert any("On-demand per neuron (FANC)" in t for t in texts), texts
+    assert any("native public meshes" in t for t in texts), texts
 
+
+def test_visualization_tab_enables_fanc_and_defaults_synapses_to_skip():
+    from ui.tabs.visualization import (
+        banc_synapse_view_default,
+        banc_synapse_warning,
+        create_visualization_tab,
+    )
+
+    assert banc_synapse_view_default("fanc_v1816") == "skip"
+    assert banc_synapse_warning("fanc_v1816", "skip") is None
+    warn = banc_synapse_warning("fanc_v1816", "synapse")
+    assert warn and "786 MB" in warn and "PRE-synaptic" in warn
+
+    client = Client(page("/vis-fanc-enabled"))
+    with client:
+        create_visualization_tab()
+    ds_select = next(
+        el for el in client.elements.values()
+        if getattr(el, "_props", {}).get("label") == "Dataset"
+    )
+    assert "fanc_v1816" not in getattr(ds_select, "_drocat_disabled_datasets", ())

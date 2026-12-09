@@ -1632,7 +1632,7 @@ def load_local_release_skeletons(dataset: str, body_ids,
                 loaded[bid] = neuron
         missing = [bid for bid in missing if bid not in loaded]
 
-    # 2. Standalone BANC public-release source.  BANC never falls through to
+    # 2. Standalone BANC/FANC public-release sources.  Neither falls through to
     # the FAFB zip or the CAVE compatibility path.
     if missing and is_banc_dataset(dataset):
         try:
@@ -1648,6 +1648,22 @@ def load_local_release_skeletons(dataset: str, body_ids,
                     loaded[bid] = neuron
         except ImportError as exc:
             say(f"BANC public-release fetcher unavailable: {exc}")
+        missing = [bid for bid in missing if bid not in loaded]
+
+    if missing and is_fanc_dataset(dataset):
+        try:
+            import fanc_public_data
+            for bid in missing:
+                try:
+                    neuron = fanc_public_data.fetch_fanc_swc(
+                        dataset, bid, project_root=str(root), use_cache=True)
+                except Exception as exc:
+                    neuron = None
+                    say(f"FANC skeleton fetch failed for {bid}: {exc}")
+                if neuron is not None:
+                    loaded[bid] = neuron
+        except ImportError as exc:
+            say(f"FANC public-release fetcher unavailable: {exc}")
         missing = [bid for bid in missing if bid not in loaded]
 
     # 3. Healed FAFB zip (offline full-dataset source; read-only).
@@ -5068,10 +5084,19 @@ def fetch_skeleton_on_demand(dataset: str, body_id: int,
     root = Path(project_root) if project_root else Path(__file__).parent.parent
 
     if is_fanc_dataset(dataset):
-        # The public FANC bucket publishes neuron meshes, not SWC skeletons:
-        # there is no per-neuron skeleton source yet.  Never let the request
-        # fall through to the FAFB or NeuPrint paths below.
-        return None
+        # FANC derives TreeNeuron skeletons on demand from native public-bucket
+        # meshes (wavefront skeletonization, cached as level-0 .swc.zst).
+        try:
+            import fanc_public_data
+        except ImportError:
+            return None
+        neuron = fanc_public_data.fetch_fanc_swc(
+            dataset, body_id, project_root=str(root), use_cache=bool(persist))
+        if neuron is not None and persist:
+            cache_fetched_skeleton_vectors(
+                dataset, {body_id: neuron}, project_root=str(root),
+                vector_cache=vector_cache, verbose=False)
+        return neuron
 
     if is_banc_dataset(dataset):
         # BANC fetches official SWCs from the public release bucket (the
@@ -5279,6 +5304,32 @@ def _fetch_banc_skeleton_batch(dataset, missing, root, persist, requested,
             progress_callback(
                 done, len(requested),
                 f"Fetching BANC skeletons ({done}/{len(requested)})")
+    return out
+
+
+def _fetch_fanc_skeleton_batch(dataset, missing, root, persist, requested,
+                               loaded, progress_callback, cancel_event
+                               ) -> Dict[int, object]:
+    """FANC per-neuron skeletons derived on demand from native public meshes."""
+    import fanc_public_data
+
+    out: Dict[int, object] = {}
+    for bid in missing:
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        try:
+            neuron = fanc_public_data.fetch_fanc_swc(
+                dataset, bid, project_root=str(root),
+                use_cache=bool(persist))
+        except Exception:
+            neuron = None
+        if neuron is not None:
+            out[_canonical_dataset_body_id(dataset, bid)] = neuron
+        if progress_callback:
+            done = min(len(requested), len(loaded) + len(out))
+            progress_callback(
+                done, len(requested),
+                f"Fetching FANC skeletons ({done}/{len(requested)})")
     return out
 
 
@@ -5615,17 +5666,12 @@ def fetch_skeletons_on_demand_batch(
         return {}
 
     root = Path(project_root) if project_root else Path(__file__).parent.parent
-    if is_fanc_dataset(dataset):
-        # FANC has no SWC skeleton batch source in Milestone 1; never fall
-        # through to the NeuPrint batch fetcher.
-        if progress_callback:
-            progress_callback(0, len(requested),
-                              "FANC skeletons unavailable (meshes only)")
-        return {}
     flywire = is_flywire_dataset(dataset)
     banc = is_banc_dataset(dataset)
-    if banc:
-        # BANC SWCs cache raw (level 0) inside banc_public_data itself.
+    fanc = is_fanc_dataset(dataset)
+    if banc or fanc:
+        # BANC and FANC SWCs cache raw (level 0) inside their public-data
+        # fetchers.
         simplification = 0
     if flywire:
         # FAFB resolves through the same release loader every other
@@ -5817,6 +5863,10 @@ def fetch_skeletons_on_demand_batch(
                     f"{len(requested)})")
         elif banc:
             fetched_by_id.update(_fetch_banc_skeleton_batch(
+                dataset, missing, root, persist, requested, loaded,
+                progress_callback, cancel_event))
+        elif fanc:
+            fetched_by_id.update(_fetch_fanc_skeleton_batch(
                 dataset, missing, root, persist, requested, loaded,
                 progress_callback, cancel_event))
         else:
@@ -6482,13 +6532,15 @@ class MorphologyComparer:
                   f"method={self.method} level={self.level} metric={self.metric} "
                   f"candidate_source={source}")
 
-        # FANC has no per-neuron skeletons: its public bucket publishes
-        # neuron meshes only.  Refuse with the reason instead of letting the
-        # request fall into the FAFB/CAVE pipeline.
+        # FANC similarity is deferred (like BANC): wavefront skeletons derived
+        # from native public meshes cover ~75% of proofread neurons and still
+        # need vector-quality validation before Find Similar can rank all cells.
         if is_fanc_dataset(self.dataset):
             raise FlyWireSkeletonAccessError(
-                "FANC morphological similarity is unavailable: the public "
-                "FANC release publishes neuron meshes, not SWC skeletons."
+                "FANC morphological similarity is deferred: wavefront "
+                "skeletons derived from native public meshes (~75% of "
+                "proofread neurons) still need vector-quality validation. "
+                "3D skeleton visualization for FANC is available."
             )
 
         # BANC similarity is deliberately deferred: find-similar on the

@@ -182,20 +182,30 @@ COMMON_ROIS = [
 def banc_synapse_view_default(dataset: str) -> str:
     """Default synapse view mode for *dataset*.
 
-    BANC defaults to 'skip': synapse markers need a one-time ~3.9 GB
-    per-synapse table download, and the release publishes only pre-synaptic
-    site coordinates (markers are drawn at pre-sites).
+    BANC (~3.9 GB) and FANC (~786 MB) default to 'skip': synapse markers need
+    an optional one-time per-synapse table download, and both releases publish
+    only pre-synaptic site coordinates (markers are drawn at pre-sites).
     """
-    from ..dataset_service import is_banc_dataset
+    from ..dataset_service import is_banc_dataset, is_fanc_dataset
 
-    return "skip" if is_banc_dataset(dataset) else "synapse"
+    return "skip" if (is_banc_dataset(dataset) or is_fanc_dataset(dataset)) else "synapse"
 
 
 def banc_synapse_warning(dataset: str, view: str):
-    """Explicit warning text when BANC synapse rendering is opted into."""
-    from ..dataset_service import is_banc_dataset
+    """Explicit warning text when BANC or FANC synapse rendering is opted into."""
+    from ..dataset_service import is_banc_dataset, is_fanc_dataset
 
-    if not is_banc_dataset(dataset) or view == "skip":
+    if view == "skip":
+        return None
+    if is_fanc_dataset(dataset):
+        return (
+            "FANC synapse rendering is enabled: the per-synapse table (~786 MB) "
+            "downloads once from the public FANC bucket into "
+            "datasets/fanc_v1816/downloads/ (resumable). The FANC release provides "
+            "only PRE-synaptic site coordinates, so markers are drawn at "
+            "pre-sites (scatter) regardless of the selected shape."
+        )
+    if not is_banc_dataset(dataset):
         return None
     return (
         "BANC synapse rendering is enabled: the per-synapse table (~3.9 GB) "
@@ -266,7 +276,7 @@ def create_skeleton_tab():
 
         with ui.card().classes("w-full drocat-card").props('id="card-skeleton-dataset"'):
             section_header("Dataset", "storage")
-            dataset = dataset_selector(group_recommended=True, disable_fanc=True)
+            dataset = dataset_selector(group_recommended=True)
             output_dir = dir_input(scope="visualization_skeleton")
             # BANC skeleton source selection removed: the chain is unified
             # (888 L2 -> 888 full -> v626 pcg), no per-run choice. The BANC
@@ -1183,20 +1193,23 @@ def create_skeleton_tab():
         ui.timer(2.0, _refresh_fafb_synapse_note)
 
         def _sync_banc_synapse_default():
-            # Keep the BANC synapse default (skip) in sync with the dataset.
-            if is_banc_dataset(dataset.value):
+            # Keep the BANC/FANC synapse default (skip) in sync with the dataset.
+            if is_banc_dataset(dataset.value) or is_fanc_dataset(dataset.value):
                 default_view = banc_synapse_view_default(dataset.value)
                 if synapse_view_mode.value != default_view:
                     synapse_view_mode.set_value(default_view)
-                _banc_synapse_note.set_visibility(
-                    synapse_view_mode.value != "skip")
+                warn = banc_synapse_warning(dataset.value, synapse_view_mode.value)
+                if warn:
+                    _banc_synapse_note.text = f"⚠️ {warn}"
+                _banc_synapse_note.set_visibility(bool(warn))
             else:
                 _banc_synapse_note.set_visibility(False)
 
         def _refresh_banc_note_from_view():
-            _banc_synapse_note.set_visibility(
-                is_banc_dataset(dataset.value)
-                and synapse_view_mode.value != "skip")
+            warn = banc_synapse_warning(dataset.value, synapse_view_mode.value)
+            if warn:
+                _banc_synapse_note.text = f"⚠️ {warn}"
+            _banc_synapse_note.set_visibility(bool(warn))
 
         def _sync_banc_controls_visibility():
             visible = is_banc_dataset(dataset.value)
@@ -1268,13 +1281,6 @@ def create_skeleton_tab():
         return result
 
     async def run_skeleton():
-        if is_fanc_dataset(dataset.value):
-            ui.notify(
-                "3D skeleton rendering is not available for FANC yet "
-                "(public release ships meshes only).",
-                type="warning",
-            )
-            return
         editor_mode = layer_editor_mode["value"]
         rois = roi_select.value or []
 
