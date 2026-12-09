@@ -283,3 +283,71 @@ def test_profiler_supplement_merges_incomplete_neurons(tmp_path, monkeypatch):
             _PROFILER_CONN_CACHE.pop("ds", None)
         else:
             _PROFILER_CONN_CACHE["ds"] = saved_entry
+
+
+def test_profiler_rows_prove_completeness_like_the_pull(tmp_path, monkeypatch):
+    """A fully pulled dataset has no flagged neurons except the zero-outdegree
+    ones: the index flag is only that marker (``build_connection_cache``).
+    Neurons with downstream rows in the cache are complete and must not cost
+    an API round trip per profile -- found on 2026-12-09 when a homolog search
+    into the freshly pulled MANC v1.2.1 managed 30 profiles a minute."""
+    from comparison.connectivity_profiler import (
+        ConnectivityProfiler as CP, _PROFILER_CONN_CACHE)
+
+    index_dir = tmp_path / "neuron_indexes" / "ds"
+    index_dir.mkdir(parents=True)
+    # 101: zero-outdegree marker; 102: pulled, has rows; 103: never pulled
+    pl.DataFrame({"bodyId": ["101", "102", "103"],
+                  "downstream_complete": [True, False, False]}).write_parquet(
+        index_dir / "neuron_index.parquet")
+
+    profiler = object.__new__(CP)
+    profiler._index_flags_cache = {}
+    profiler.neuron_index_dir = tmp_path / "neuron_indexes"
+    logged = []
+    profiler._log = lambda msg, *a, **k: logged.append(str(msg))
+
+    local = pd.DataFrame({
+        "partner_bodyId": ["900"], "partner_type": ["TX"],
+        "neuron_bodyId": ["102"], "weight": [4]})
+    empty = pd.DataFrame(columns=[
+        "partner_bodyId", "partner_type", "neuron_bodyId", "weight"])
+    calls = []
+    monkeypatch.setattr(
+        CP, "_query_connections_neuprint",
+        lambda self, ids, ds: calls.append(list(ids)) or (empty, empty))
+
+    saved_entry = _PROFILER_CONN_CACHE.get("ds")
+    _PROFILER_CONN_CACHE["ds"] = {
+        "conn_df": None, "source": "cache",
+        "bodyid_pre_index": {"102": [0, 1]},
+    }
+    try:
+        for complete in (101, 102):
+            up, down = profiler._supplement_incomplete_cache(
+                complete, local, empty, "ds")
+            assert len(up) == 1 and down.empty
+        assert calls == []
+        assert logged == []
+
+        # the never-pulled neuron is still supplemented
+        profiler._supplement_incomplete_cache(103, empty, empty, "ds")
+        assert calls == [['103']]
+        assert sum("not proven complete" in line for line in logged) == 1
+
+        # a list query supplements exactly its unproven members
+        calls.clear()
+        profiler._supplement_incomplete_cache([101, 102, 103], empty, empty, "ds")
+        assert calls == [['103']]
+
+        # without a loaded index (no index file) nothing is proven
+        (index_dir / "neuron_index.parquet").unlink()
+        profiler._index_flags_cache = {}
+        calls.clear()
+        profiler._supplement_incomplete_cache(102, local, empty, "ds")
+        assert calls == [['102']]
+    finally:
+        if saved_entry is None:
+            _PROFILER_CONN_CACHE.pop("ds", None)
+        else:
+            _PROFILER_CONN_CACHE["ds"] = saved_entry

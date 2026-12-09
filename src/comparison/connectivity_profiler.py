@@ -3987,11 +3987,28 @@ class ConnectivityProfiler:
 
     def _incomplete_bodyids(self, bodyids, dataset: str) -> list:
         """The requested bodyIds the connection cache does not prove
-        complete (missing from the index or flagged incomplete)."""
+        complete (no downstream rows and not flagged complete).
+
+        Rows prove completeness exactly as they do for the pull
+        (``FindNeuronConnection.build_connection_cache``): every writer
+        stores a fetched neuron's full downstream set, and the index flag is
+        only the zero-outdegree marker for a neuron that has no rows.  The
+        flag alone therefore marked every profiled neuron of a fully pulled
+        dataset "incomplete" -- one redundant API round trip per profile
+        (measured on a fully pulled MANC v1.2.1: 30 profiles a minute, so
+        hours for a single homolog query).
+        """
         flags = self._neuron_index_flags(dataset)
         if not flags:
             return [str(b) for b in bodyids]
-        return [str(b) for b in bodyids if not flags.get(str(b), False)]
+        safe_name = canonical_dataset_name(dataset).replace(':', '_').replace('.', '_')
+        with_rows = (_PROFILER_CONN_CACHE.get(safe_name) or {}).get(
+            'bodyid_pre_index')
+        return [
+            str(b) for b in bodyids
+            if not flags.get(str(b), False)
+            and not (with_rows and str(b) in with_rows)
+        ]
 
     def _supplement_incomplete_cache(self, neuron, upstream_df, downstream_df,
                                      dataset: str):
