@@ -185,6 +185,16 @@ def test_roi_profile_store_missing_table_names_fanc_converter(tmp_path):
         roi_screening.RoiProfileStore(FANC, project_root=str(tmp_path)).build()
 
 
+def test_comparison_analyzer_writes_root_fanc_draft_note_idempotently(tmp_path):
+    analyzer, _folder, _safe = _analyzer(tmp_path, dataset=FANC)
+    analyzer._write_fanc_draft_note()
+    analyzer._write_fanc_draft_note()
+    notes_path = Path(analyzer.parameters.full_output_path) / "user_warning_notes.txt"
+    assert notes_path.exists()
+    text = notes_path.read_text(encoding="utf-8")
+    assert text.count("[FANC draft reconstruction]") == 1
+
+
 def test_coverage_notes_of_other_families_are_unchanged():
     import statvis as sv
 

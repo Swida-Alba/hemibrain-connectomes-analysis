@@ -1782,6 +1782,7 @@ class ComparisonAnalyzer:
         ('[user label mapper]', '[label mapper residuals]'),
         ('[threshold comparability]',),
         ('[query resolution]',),
+        ('[FANC draft reconstruction]',),
     )
     # Families whose note IS one bullet line, with no ``[tag]`` header line of
     # its own: the bullet is that block's header, so it always ends the block
@@ -1798,7 +1799,8 @@ class ComparisonAnalyzer:
     # split first, which changes published text.
     _BULLET_HEADED_TAGS = ('[untyped dropped]', '[threshold comparability]',
                            '[query resolution]', '[auto threshold]',
-                           '[density]', '[autapses]')
+                           '[density]', '[autapses]',
+                           '[FANC draft reconstruction]')
 
     @classmethod
     def _note_block_tag(cls, text: Any) -> Optional[str]:
@@ -1964,6 +1966,31 @@ class ComparisonAnalyzer:
         span = len(want)
         return any(tuple(existing_lines[i:i + span]) == want
                    for i in range(len(existing_lines) - span + 1))
+
+    def _write_fanc_draft_note(self) -> None:
+        """Roll the FANC draft-reconstruction disclosure up to the root note."""
+        try:
+            from flywire_ids import is_fanc_dataset
+            datasets = [str(d) for d in (getattr(self.parameters, 'datasets', None) or [])]
+            if not any(is_fanc_dataset(d) for d in datasets):
+                return
+            note = (
+                "- [FANC draft reconstruction] the standalone FANC release "
+                "(CAVE snapshot v1816) is a community draft: 8,340 of 22,007 "
+                "neurons are proofread and 16.7% of synapses connect two "
+                "annotated neurons. Paths traverse annotated neurons only; "
+                "incoming-weight denominators include inputs from unannotated "
+                "segments."
+            )
+            os.makedirs(self.parameters.full_output_path, exist_ok=True)
+            self._append_user_warning_notes(
+                self.parameters.full_output_path,
+                self._replace_state_notes(
+                    [note], owned_tags=['[FANC draft reconstruction]']
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 — non-fatal disclosure
+            self._log(f"FANC draft note skipped: {exc}")
 
     def _write_user_mapper_tier0_note(self) -> None:
         """Disclose the user label mapper's tier-0 governance.
@@ -7763,7 +7790,8 @@ class ComparisonAnalyzer:
                     mapper = self.parameters._auto_type_mapper
                     flows = []
                     seen_pairs = set()
-                    for result_type in (result_types or [])[:300]:
+                    for result_type in (sorted(result_types)[:300]
+                                        if result_types else []):
                         source_ds = (
                             mapper.detect_type_source(result_type)
                             or (dataset_names[0] if dataset_names else "")
@@ -7821,6 +7849,7 @@ class ComparisonAnalyzer:
         # survive them — and a re-export that carries no label mapper cannot
         # delete a disclosure it cannot re-emit.
         self._write_user_mapper_tier0_note()
+        self._write_fanc_draft_note()
 
         # Canonical-key unification (2026-10-09): export the variant
         # disclosure behind the undecorated keys — which raw per-dataset
