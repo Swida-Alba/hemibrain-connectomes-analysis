@@ -6355,6 +6355,87 @@ class FindNeuronConnection:
             self._vprint(f'  ⚠️ Failed to build searchable neuron index: {exc}', level='always')
             return False
 
+    def _write_folded_neuron_index(self, frame):
+        """Write the consumed progress columns into the full on-disk index.
+
+        ``frame`` is the seven-column projection ``_read_neuron_index_disk``
+        returns.  The materialized index also carries every other metadata
+        column of the source table -- including the cross-dataset label
+        lanes the viewer, the suggestions and the coverage pools read.
+        Writing the projection back as-is replaced that rich index with a
+        seven-column file at the end of every completed pull, so search and
+        coverage silently lost columns (and every bundled seed index showed
+        up modified) until the next initialization rebuilt the projection.
+        Fold the consumed columns into the on-disk frame instead, with the
+        writer the metadata build uses, and refresh the search sidecar from
+        the result.
+        """
+        import polars as pl
+
+        index_path = self._get_neuron_index_path()
+        consumed = [
+            'bodyId', 'type', 'instance', 'post',
+            'downstream_complete', 'last_fetched', 'connection_count',
+        ]
+        state = pl.from_pandas(frame[[c for c in consumed if c in frame.columns]])
+        casts = [pl.col('bodyId').cast(pl.Utf8, strict=False)]
+        if 'downstream_complete' in state.columns:
+            casts.append(
+                pl.col('downstream_complete').fill_null(False).cast(pl.Boolean))
+        if 'last_fetched' in state.columns:
+            casts.append(
+                pl.col('last_fetched').cast(pl.Utf8, strict=False).fill_null(''))
+        if 'connection_count' in state.columns:
+            casts.append(
+                pl.col('connection_count').cast(pl.Int64, strict=False).fill_null(0))
+        state = state.with_columns(casts)
+
+        # Only an unreadable on-disk index leaves nothing to fold into; the
+        # consumed columns are then the whole index, as for a new dataset.
+        # The on-disk column order stays authoritative: the next start
+        # compares it against the metadata table's projection to decide
+        # whether the index needs rebuilding.
+        order = None
+        try:
+            on_disk = pl.read_parquet(index_path)
+        except Exception:
+            on_disk = None
+        if on_disk is not None and on_disk.height and 'bodyId' in on_disk.columns:
+            order = list(on_disk.columns)
+            metadata_columns = [
+                column for column in order if column not in state.columns
+            ]
+            if metadata_columns:
+                metadata = (
+                    on_disk.select(['bodyId', *metadata_columns])
+                    .with_columns(pl.col('bodyId').cast(pl.Utf8, strict=False))
+                    .unique(subset=['bodyId'], keep='first')
+                )
+                # Left join keeps the consumed row set (state rows appended
+                # during the pull included); a neuron new to the index gets
+                # blank metadata until the metadata table is projected again.
+                state = state.join(metadata, on='bodyId', how='left')
+        if order is None:
+            order = state.columns
+        state = state.select(ordered_projection_columns([
+            *order,
+            *(column for column in state.columns if column not in order),
+        ]))
+
+        os.makedirs(os.path.dirname(index_path), exist_ok=True)
+        temporary = f'{index_path}.tmp-{os.getpid()}-{threading.get_ident()}'
+        try:
+            state.write_parquet(temporary, compression='zstd')
+            os.replace(temporary, index_path)
+        finally:
+            if os.path.exists(temporary):
+                try:
+                    os.remove(temporary)
+                except OSError:
+                    pass
+        self._write_neuron_search_cache(state)
+        return state
+
     def _materialize_neuron_index(self, remove_state=True):
         """Fold progress state into the canonical index after a pull."""
         if not self.use_cache:
@@ -6362,10 +6443,7 @@ class FindNeuronConnection:
         frame = self._read_neuron_index_disk()
         if frame.empty or 'bodyId' not in frame.columns:
             return False
-        index_path = self._get_neuron_index_path()
-        os.makedirs(os.path.dirname(index_path), exist_ok=True)
-        self._atomic_pandas_parquet(frame, index_path, compression='gzip')
-        self._write_neuron_search_cache(frame)
+        self._write_folded_neuron_index(frame)
         if remove_state:
             state_path = self._get_neuron_index_state_path()
             if os.path.exists(state_path):
@@ -13189,8 +13267,10 @@ class FindNeuronConnection:
                                 ni_pd.loc[mask, 'post'] = info['post']
                             types_updated += 1
                     
-                    # Save
-                    ni_pd.to_parquet(index_path, index=False)
+                    # Save.  The frame read above is the seven-column
+                    # projection: fold the edits into the full index so the
+                    # enrichment does not strip the metadata columns.
+                    self._write_folded_neuron_index(ni_pd)
                     _print(f"   ✓ Updated {types_updated:,} type/instance values")
         
         # Clear caches so next load picks up repairs
