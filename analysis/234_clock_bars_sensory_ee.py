@@ -271,15 +271,26 @@ def _materialize_hatch(path: Path):
         stroke = re.search(r"stroke:\s*([^;\"]+)", style)
         legend_swatch = bool(stroke and stroke.group(1).strip() != "none")
         grp = etree.Element(f"{{{svg}}}g")
-        grp.set("style", "stroke: #8c510a; stroke-width: 0.4; "
-                         "stroke-linecap: butt")
+        if legend_swatch:
+            # Preserve the orange E->E background fill behind the materialized hatch lines.
+            bg_fill = etree.SubElement(grp, f"{{{svg}}}rect")
+            bg_fill.set("x", f"{x0:.6f}")
+            bg_fill.set("y", f"{y0:.6f}")
+            bg_fill.set("width", f"{w:.6f}")
+            bg_fill.set("height", f"{h:.6f}")
+            bg_fill.set("style", "fill: #fdb863; stroke: none")
+            hatch_parent = etree.SubElement(grp, f"{{{svg}}}g")
+        else:
+            hatch_parent = grp
+        hatch_parent.set("style", "stroke: #8c510a; stroke-width: 0.4; "
+                                  "stroke-linecap: butt")
         spacing = 3.6
         k = -h
         while k <= w:
             t0 = max(0.0, -k / h)
             t1 = min(1.0, (w - k) / h)
             if t0 < t1:
-                line = etree.SubElement(grp, f"{{{svg}}}line")
+                line = etree.SubElement(hatch_parent, f"{{{svg}}}line")
                 line.set("x1", f"{x0 + k + t0 * h:.6f}")
                 line.set("y1", f"{y1 - t0 * h:.6f}")
                 line.set("x2", f"{x0 + k + t1 * h:.6f}")
@@ -302,6 +313,24 @@ def _materialize_hatch(path: Path):
             pat.getparent().remove(pat)
     tree.write(str(path), encoding="utf-8", xml_declaration=True,
                doctype=tree.docinfo.doctype)
+
+
+def _draw_visual_hatch(ax, y, lefts, vals, k_vis, k_sens,
+                       set_gid: bool = False):
+    """Draw E->E visual hatch and solid visual/sensory boundary without halo boxes."""
+    vis = ax.barh(y, vals[:, k_vis], left=lefts[:, k_vis], height=1.0,
+                  facecolor="none", edgecolor="#8C510A", hatch="///",
+                  linewidth=0.0, zorder=3)
+    if set_gid:
+        for p in vis:
+            p.set_gid("bar")
+    edge = lefts[:, k_vis] + vals[:, k_vis]
+    for i, x in enumerate(edge):
+        if vals[i, k_vis] > 0 and vals[i, k_sens] > 0:
+            ln = ax.plot([x, x], [y[i] - 0.5, y[i] + 0.5], color="#000000",
+                         lw=0.35, zorder=5, solid_capstyle="butt")
+            if set_gid:
+                ln[0].set_gid("boundary")
 
 
 def write_raster_bars_svg(d: pd.DataFrame):
@@ -347,21 +376,14 @@ def write_raster_bars_svg(d: pd.DataFrame):
     k_vis = [i for i, (key, _, _) in enumerate(SEGMENTS7) if key == "EEVIS"][0]
     k_sens = [i for i, (key, _, _) in enumerate(SEGMENTS7) if key == "EESENS"][0]
 
-    dpi = 300
+    dpi = 400
     plt.rcParams["hatch.linewidth"] = 0.4
     fig = plt.figure(figsize=(w / 72, h / 72), dpi=dpi)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 1)
     ax.set_ylim(y[-1] + 0.5, -0.5)
     lefts = m223._stacked(ax, vals, 1.0, positions=y, segments=SEGMENTS7)
-    ax.barh(y, vals[:, k_vis], left=lefts[:, k_vis], height=1.0,
-            facecolor="none", edgecolor="#8C510A", hatch="///",
-            linewidth=0.0, zorder=3)
-    edge = lefts[:, k_vis] + vals[:, k_vis]
-    for i, x in enumerate(edge):
-        if vals[i, k_vis] > 0 and vals[i, k_sens] > 0:
-            ax.plot([x, x], [y[i] - 0.5, y[i] + 0.5], color="#000000",
-                    lw=0.35, zorder=5, solid_capstyle="butt")
+    _draw_visual_hatch(ax, y, lefts, vals, k_vis, k_sens, set_gid=False)
     for yy in y:
         ax.add_patch(Rectangle((0, yy - 0.5), 1, 1.0, fill=False,
                                edgecolor="#4D4D4D", linewidth=0.35, zorder=6))
@@ -416,26 +438,15 @@ def fig_clock_bars_sensory(d: pd.DataFrame):
     # visual and sensory share the visual colour; the visual wedge carries a
     # slash hatch overlay so the two remain distinguishable
     k_vis = [i for i, (key, _, _) in enumerate(SEGMENTS7) if key == "EEVIS"][0]
-    vis = ax.barh(y, vals[:, k_vis], left=lefts[:, k_vis], height=1.0,
-                  facecolor="none", edgecolor="#8C510A", hatch="///",
-                  linewidth=0.0, zorder=3)
-    for p in vis:
-        p.set_gid("bar")
-    # solid boundary between the hatched visual wedge and the plain sensory one
     k_sens = [i for i, (key, _, _) in enumerate(SEGMENTS7) if key == "EESENS"][0]
-    edge = lefts[:, k_vis] + vals[:, k_vis]
-    for i, x in enumerate(edge):
-        if vals[i, k_vis] > 0 and vals[i, k_sens] > 0:
-            ln = ax.plot([x, x], [y[i] - 0.5, y[i] + 0.5], color="#000000",
-                         lw=0.35, zorder=5, solid_capstyle="butt")
-            ln[0].set_gid("boundary")
+    _draw_visual_hatch(ax, y, lefts, vals, k_vis, k_sens, set_gid=True)
     for i in range(len(d)):
         for k, (key, color, _label) in enumerate(SEGMENTS7):
             v = vals[i, k]
             if v < 0.02:
                 continue
             txt = ax.text(lefts[i, k] + v / 2, y[i], f"{100*v:.0f}",
-                          ha="center", va="center",
+                          ha="center", va="center", zorder=7,
                           fontsize=5.8 if v >= 0.04 else 4.8,
                           color=("white" if color in ("#1F4E79", "#7B3294",
                                                       "#2CA02C")
